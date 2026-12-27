@@ -1,0 +1,6 @@
+{
+  "name": "Ươm mầm văn hay cùng cô Thẩm",
+  "description": "Ươm mầm văn hay cùng cô Thẩm — Hệ sinh thái AI chuyên biệt môn Ngữ văn THCS (lớp 6–9) theo chương trình GDPT 2018: kết nối database danh sách lớp Google Sheet, chấm bài tự luận 4 tầng, khơi gợi sáng tạo Socratic, bảng phân tích sư phạm cho giáo viên và cầu nối tiến độ cho phụ huynh.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
