@@ -6,7 +6,10 @@ import type {
   GradeLevel,
   GradingPipelineStep,
   GradingResult,
+  OutlineRubricSection,
+  OutlineSectionGrade,
   ProgressReportResult,
+  TeacherGradingRubric,
   UserRole,
 } from '../types/lavie';
 import {
@@ -232,6 +235,12 @@ interface Step3Output {
     assessment: string;
     citationGuidance: string;
   };
+  promptAccuracy?: {
+    adherenceScore: number;
+    topicStatus: string;
+    coveredRequirements: string[];
+    missingRequirements: string[];
+  };
 }
 
 interface Step4Output {
@@ -242,6 +251,11 @@ interface Step4Output {
   xpEarned: number;
   suggestedBadge: string;
   markdownReport: string;
+  outlineBreakdown?: {
+    totalScale: number;
+    earnedTotal: number;
+    sections: OutlineSectionGrade[];
+  };
 }
 
 export interface GradingPipelineCheckpoint {
@@ -259,8 +273,85 @@ export function makeEssaySignature(params: {
   title: string;
   gradeLevel: GradeLevel;
   genre: string;
+  teacherRubric?: TeacherGradingRubric;
 }): string {
-  return `${params.gradeLevel}|${params.genre}|${params.title.trim()}|${params.essay.trim().length}|${params.essay.trim().slice(0, 80)}`;
+  const rubricSig = params.teacherRubric?.enabled
+    ? `|R:${params.teacherRubric.totalScale}:${params.teacherRubric.exactPromptDetail.length}:${params.teacherRubric.outlineText.length}:${params.teacherRubric.sections.map((s) => `${s.partName}=${s.maxPoints}`).join(',')}`
+    : '';
+  return `${params.gradeLevel}|${params.genre}|${params.title.trim()}|${params.essay.trim().length}|${params.essay.trim().slice(0, 80)}${rubricSig}`;
+}
+
+/**
+ * AI parses the teacher's exact prompt & outline (from .docx or manual input) and suggests
+ * a detailed per-section grading point breakdown (Bảng điểm chấm từng phần).
+ */
+export async function requestOutlineRubricSuggestion(params: {
+  title: string;
+  gradeLevel: GradeLevel;
+  genre: string;
+  exactPromptDetail: string;
+  outlineText: string;
+  totalScale: number;
+}): Promise<{ sections: OutlineRubricSection[]; summaryNote: string }> {
+  const safeScale =
+    Number.isFinite(params.totalScale) && params.totalScale > 0 ? params.totalScale : 10;
+
+  const prompt = `Bạn là chuyên gia xây dựng hướng dẫn chấm & biểu điểm Ngữ văn THCS (Chương trình GDPT 2018) cho ứng dụng "Ươm mầm văn hay cùng cô Thẩm".
+
+Thông tin đề bài & dàn ý yêu cầu của giáo viên:
+- Khối lớp: Lớp ${params.gradeLevel}
+- Thể loại: ${params.genre}
+- Đề bài chính: ${params.title || 'Bài viết Ngữ văn THCS'}
+- Yêu cầu chính xác / Ngữ liệu bổ sung của đề bài: ${params.exactPromptDetail.trim() || '(Không có bổ sung)'}
+- Dàn ý / Hướng dẫn chấm giáo viên đưa vào:
+"""
+${params.outlineText.trim().slice(0, 8000) || '(Giáo viên chưa nhập dàn ý chi tiết — hãy gợi ý dàn ý biểu điểm chuẩn theo đúng thể loại và đề bài trên)'}
+"""
+- Tổng thang điểm mong muốn: ${safeScale} điểm.
+
+Hãy phân tích dàn ý yêu cầu của giáo viên và đề xuất BẢNG ĐIỂM CHẤM TỪNG PHẦN thật chính xác, khoa học (ưu tiên giữ nguyên các mục & mức điểm nếu trong dàn ý giáo viên đã ghi sẵn, chỉ chuẩn hóa và bổ sung cho tổng điểm đúng bằng ${safeScale} điểm).
+Trả về JSON đúng cấu trúc:
+{
+  "summaryNote": "Nhận xét ngắn gọn về cách phân bổ điểm theo dàn ý",
+  "sections": [
+    {
+      "partName": "1. Đảm bảo cấu trúc bài văn (Mở - Thân - Kết)",
+      "requirement": "Mô tả cụ thể tiêu chí đạt điểm tối đa cho phần này",
+      "maxPoints": 0.5
+    }
+  ]
+}
+Yêu cầu: Tạo từ 5 đến 8 mục chấm rõ ràng (gồm Cấu trúc, Mở bài, các luận điểm/ý chính trong Thân bài bám sát dàn ý giáo viên, Kết bài, Chính tả/Diễn đạt/Sáng tạo). Tổng tất cả maxPoints PHẢI đúng bằng ${safeScale}.`;
+
+  const { text } = await generateWithFallback({
+    parts: [{ text: prompt }],
+    expectJson: true,
+  });
+
+  const parsed = safeParseJson<{
+    summaryNote?: string;
+    sections?: Array<{ partName?: string; requirement?: string; maxPoints?: number }>;
+  }>(text);
+
+  const sections: OutlineRubricSection[] = (parsed.sections || [])
+    .filter((s) => s && (s.partName || s.requirement))
+    .map((s, idx) => ({
+      id: `sec-${Date.now()}-${idx}`,
+      partName: String(s.partName || `Phần ${idx + 1}`).trim(),
+      requirement: String(s.requirement || '').trim(),
+      maxPoints: Math.max(0.25, Number(Number(s.maxPoints || 0.5).toFixed(2))),
+    }));
+
+  if (sections.length === 0) {
+    throw new Error('Không thể trích xuất các phần biểu điểm từ dàn ý.');
+  }
+
+  return {
+    sections,
+    summaryNote:
+      parsed.summaryNote ||
+      `Đã gợi ý ${sections.length} phần chấm điểm theo dàn ý (thang ${safeScale} điểm).`,
+  };
 }
 
 /**
@@ -276,6 +367,7 @@ export async function requestEssayGradingPipeline(
     genre: string;
     role: 'student' | 'teacher';
     studentName: string;
+    teacherRubric?: TeacherGradingRubric;
     checkpoint?: GradingPipelineCheckpoint | null;
   },
   onStepUpdate?: (steps: GradingPipelineStep[], checkpoint: GradingPipelineCheckpoint) => void
@@ -312,10 +404,36 @@ export async function requestEssayGradingPipeline(
       ? 'Giáo viên Ngữ văn (xưng Trợ lý, gọi Thầy/Cô)'
       : `Học sinh ${params.studentName || 'em'} (xưng Trợ lý, gọi Em/Bạn)`;
 
+  const activeRubric =
+    params.teacherRubric?.enabled &&
+    (params.teacherRubric.exactPromptDetail.trim() ||
+      params.teacherRubric.outlineText.trim() ||
+      params.teacherRubric.sections.length > 0)
+      ? params.teacherRubric
+      : null;
+
+  const rubricContextBlock = activeRubric
+    ? `
+=== YÊU CẦU CHÍNH XÁC ĐỀ BÀI & DÀN Ý CHẤM CHUẨN CỦA GIÁO VIÊN ===
+- Thang điểm chuẩn của bài: ${activeRubric.totalScale} điểm
+${activeRubric.exactPromptDetail.trim() ? `- Đề bài chính xác & yêu cầu trọng tâm:\n${activeRubric.exactPromptDetail.trim().slice(0, 3000)}\n` : ''}${activeRubric.outlineText.trim() ? `- Dàn ý yêu cầu / Hướng dẫn chấm từ giáo viên:\n${activeRubric.outlineText.trim().slice(0, 6000)}\n` : ''}${
+        activeRubric.sections.length > 0
+          ? `- Bảng điểm chấm từng phần bắt buộc đối chiếu:\n${activeRubric.sections
+              .map(
+                (s, i) =>
+                  `  ${i + 1}. ${s.partName} (Tối đa ${s.maxPoints} điểm): ${s.requirement}`
+              )
+              .join('\n')}`
+          : ''
+      }
+=================================================================`
+    : '';
+
   const sharedContext = `Khối lớp: Lớp ${params.gradeLevel} (GDPT 2018)
 Thể loại: ${params.genre}
 Đề bài / Tiêu đề: ${params.title}
 Đối tượng xem báo cáo: ${roleDesc}
+${rubricContextBlock}
 
 === BÀI VIẾT CỦA HỌC SINH ===
 ${trimmedEssay}
@@ -394,7 +512,7 @@ Trả về JSON theo đúng cấu trúc:
           {
             text: `${sharedContext}
 
-Hãy thực hiện Tầng 2 (Cấu trúc: đánh giá bố cục Mở – Thân – Kết, tính liên kết giữa các đoạn và sự thống nhất chủ đề theo chuẩn GDPT 2018 Lớp ${params.gradeLevel}).
+Hãy thực hiện Tầng 2 (Cấu trúc: đánh giá bố cục Mở – Thân – Kết, tính liên kết giữa các đoạn và sự thống nhất chủ đề theo chuẩn GDPT 2018 Lớp ${params.gradeLevel}${activeRubric ? ', ĐẶC BIỆT đối chiếu chặt chẽ xem bài viết có đủ và đúng trình tự các phần trong Dàn ý yêu cầu của giáo viên hay không' : ''}).
 Trả về JSON đúng cấu trúc:
 {
   "structure": 8.5,
@@ -434,12 +552,12 @@ Trả về JSON đúng cấu trúc:
           {
             text: `${sharedContext}
 
-Hãy thực hiện Tầng 3 (Nội dung, Sắc thái biểu cảm, Biện pháp tu từ và Kiểm soát Chính trực học thuật / nguy cơ sao chép văn mẫu).
+Hãy thực hiện Tầng 3 (Nội dung, Độ chính xác bám sát đề bài${activeRubric ? ' & đối chiếu từng ý trong Dàn ý yêu cầu của giáo viên' : ''}, Sắc thái biểu cảm, Biện pháp tu từ và Kiểm soát Chính trực học thuật).
 Trả về JSON đúng cấu trúc:
 {
   "content": 8.2,
   "emotion": 8.5,
-  "argumentDepth": "Đánh giá độ sâu lý lẽ và bằng chứng",
+  "argumentDepth": "Đánh giá độ sâu lý lẽ, bằng chứng và mức độ đáp ứng nội dung yêu cầu của đề bài",
   "emotionalNuance": "Đánh giá giọng văn, sắc thái biểu cảm",
   "literaryDevicesDetected": ["Biện pháp tu từ 1 kèm dẫn chứng ngắn", "Biện pháp 2"],
   "feedback": "Nhận xét tổng hợp tầng nội dung & nghệ thuật",
@@ -447,7 +565,7 @@ Trả về JSON đúng cấu trúc:
   "improvements": [
     {
       "paragraphTag": "Đoạn 2",
-      "issue": "Hạn chế cần khắc phục",
+      "issue": "Hạn chế hoặc ý còn thiếu so với yêu cầu đề bài",
       "guidance": "Hướng tự cải thiện"
     }
   ],
@@ -456,6 +574,12 @@ Trả về JSON đúng cấu trúc:
     "riskLevel": "low",
     "assessment": "Đánh giá mức độ tự viết hay có dấu hiệu văn mẫu",
     "citationGuidance": "Hướng dẫn trích dẫn tác phẩm/dẫn chứng chuẩn mực"
+  },
+  "promptAccuracy": {
+    "adherenceScore": 8.8,
+    "topicStatus": "Đánh giá ngắn gọn: Đúng trọng tâm đề bài / Đạt phần lớn yêu cầu / Còn thiếu ý trọng tâm / Lệch đề",
+    "coveredRequirements": ["Yêu cầu đề bài / dàn ý học sinh đã làm tốt 1", "Yêu cầu 2"],
+    "missingRequirements": ["Ý còn thiếu hoặc làm chưa tới so với dàn ý yêu cầu"]
   }
 }`,
           },
@@ -499,7 +623,7 @@ Dữ liệu đã phân tích từ 3 tầng trước:
 - Tầng 2 (Cấu trúc): Bố cục ${step2Data.structure}/10. ${step2Data.coherenceFeedback}
 - Tầng 3 (Nội dung & Cảm xúc): Nội dung ${step3Data.content}/10, Cảm xúc ${step3Data.emotion}/10, Độ nguyên bản ${step3Data.plagiarismCheck?.originalityScore ?? 90}%.
 
-Hãy thực hiện Tầng 4: Đặt 3 câu hỏi gợi mở Socratic (không viết hộ bài), chấm điểm tổng dự đoán, đề xuất XP/huy hiệu và viết báo cáo Markdown hoàn chỉnh của ứng dụng "Ươm mầm văn hay cùng cô Thẩm".
+Hãy thực hiện Tầng 4: Đặt 3 câu hỏi gợi mở Socratic (không viết hộ bài), chấm điểm tổng dự đoán${activeRubric ? ' (căn cứ CHÍNH XÁC theo Bảng điểm từng phần & Dàn ý yêu cầu của giáo viên, quy đổi về thang 10 ở predictedScore nếu thang điểm khác 10 và ghi rõ điểm từng phần trong outlineBreakdown)' : ''}, đề xuất XP/huy hiệu và viết báo cáo Markdown hoàn chỉnh của ứng dụng "Ươm mầm văn hay cùng cô Thẩm".
 Trả về JSON đúng cấu trúc:
 {
   "gdpt2018Alignment": "Đối chiếu yêu cầu cần đạt GDPT 2018 lớp ${params.gradeLevel}",
@@ -514,7 +638,25 @@ Trả về JSON đúng cấu trúc:
   "conclusionAdvice": "Lời kết và định hướng nâng điểm cụ thể",
   "xpEarned": 140,
   "suggestedBadge": "Cây bút chính trực",
-  "markdownReport": "### Báo cáo phân tích 4 tầng — Ươm mầm văn hay cùng cô Thẩm\\n..."
+  "markdownReport": "### Báo cáo phân tích 4 tầng — Ươm mầm văn hay cùng cô Thẩm\\n..."${
+    activeRubric
+      ? `,
+  "outlineBreakdown": {
+    "totalScale": ${activeRubric.totalScale},
+    "earnedTotal": 8.25,
+    "sections": [
+      {
+        "partName": "Tên phần đúng như bảng điểm giáo viên",
+        "requirement": "Yêu cầu của phần đó",
+        "maxPoints": 1.0,
+        "earnedPoints": 0.75,
+        "status": "full hoặc partial hoặc missing",
+        "feedback": "Giải thích cụ thể vì sao học sinh đạt mức điểm này cho phần này"
+      }
+    ]
+  }`
+      : ''
+  }
 }`,
         },
       ],
@@ -544,6 +686,65 @@ Trả về JSON đúng cấu trúc:
     ((spelling + grammar + structure * 1.5 + content * 2 + emotion * 1.5) / 7).toFixed(1)
   );
 
+  // Normalize outlineBreakdown if teacher rubric was active
+  let outlineBreakdown: GradingResult['outlineBreakdown'];
+  if (
+    activeRubric &&
+    step4Data.outlineBreakdown &&
+    Array.isArray(step4Data.outlineBreakdown.sections) &&
+    step4Data.outlineBreakdown.sections.length > 0
+  ) {
+    const normalizedSections: OutlineSectionGrade[] =
+      step4Data.outlineBreakdown.sections.map((sec, idx) => {
+        const refSec = activeRubric.sections[idx];
+        const maxPoints = Math.max(
+          0.25,
+          Number(Number(sec.maxPoints ?? refSec?.maxPoints ?? 1).toFixed(2))
+        );
+        const rawEarned = Number(sec.earnedPoints ?? 0);
+        const earnedPoints = Math.min(
+          maxPoints,
+          Math.max(0, Number((Number.isFinite(rawEarned) ? rawEarned : 0).toFixed(2)))
+        );
+        const ratio = earnedPoints / maxPoints;
+        const status: 'full' | 'partial' | 'missing' =
+          sec.status === 'full' || sec.status === 'partial' || sec.status === 'missing'
+            ? sec.status
+            : ratio >= 0.85
+              ? 'full'
+              : ratio >= 0.35
+                ? 'partial'
+                : 'missing';
+
+        return {
+          partName: sec.partName || refSec?.partName || `Phần ${idx + 1}`,
+          requirement: sec.requirement || refSec?.requirement || '',
+          maxPoints,
+          earnedPoints,
+          status,
+          feedback: sec.feedback || '',
+        };
+      });
+
+    const earnedTotal = Number(
+      normalizedSections.reduce((sum, s) => sum + s.earnedPoints, 0).toFixed(2)
+    );
+    const totalScale = Number(
+      normalizedSections.reduce((sum, s) => sum + s.maxPoints, 0).toFixed(2)
+    ) || activeRubric.totalScale;
+
+    outlineBreakdown = {
+      totalScale,
+      earnedTotal,
+      sections: normalizedSections,
+    };
+  }
+
+  const rubricPredictedOn10 =
+    outlineBreakdown && outlineBreakdown.totalScale > 0
+      ? Number(((outlineBreakdown.earnedTotal / outlineBreakdown.totalScale) * 10).toFixed(1))
+      : undefined;
+
   return {
     generalInfo: {
       topic: params.title,
@@ -559,7 +760,10 @@ Trả về JSON đúng cấu trúc:
       structure,
       content,
       emotion,
-      predictedScore: clamp10(step4Data.predictedScore, avgFallback),
+      predictedScore: clamp10(
+        rubricPredictedOn10 ?? step4Data.predictedScore,
+        avgFallback
+      ),
     },
     layers: {
       technical: {
@@ -608,8 +812,22 @@ Trả về JSON đúng cấu trúc:
     suggestedBadge: step4Data.suggestedBadge || 'Nhà phê bình nhí',
     markdownReport:
       step4Data.markdownReport ||
-      `### Báo cáo phân tích 4 tầng — Ươm mầm văn hay cùng cô Thẩm\n- **Đề bài:** ${params.title}\n- **Dự đoán điểm:** ${clamp10(step4Data.predictedScore, avgFallback)}/10\n- **Lời khuyên:** ${step4Data.conclusionAdvice || ''}`,
+      `### Báo cáo phân tích 4 tầng — Ươm mầm văn hay cùng cô Thẩm\n- **Đề bài:** ${params.title}\n- **Dự đoán điểm:** ${clamp10(rubricPredictedOn10 ?? step4Data.predictedScore, avgFallback)}/10\n- **Lời khuyên:** ${step4Data.conclusionAdvice || ''}`,
     modelUsed: lastModelUsed,
+    promptAccuracy: step3Data.promptAccuracy
+      ? {
+          adherenceScore: clamp10(step3Data.promptAccuracy.adherenceScore, content),
+          topicStatus:
+            step3Data.promptAccuracy.topicStatus || 'Bám sát trọng tâm đề bài.',
+          coveredRequirements: Array.isArray(step3Data.promptAccuracy.coveredRequirements)
+            ? step3Data.promptAccuracy.coveredRequirements
+            : [],
+          missingRequirements: Array.isArray(step3Data.promptAccuracy.missingRequirements)
+            ? step3Data.promptAccuracy.missingRequirements
+            : [],
+        }
+      : undefined,
+    outlineBreakdown,
   };
 }
 
