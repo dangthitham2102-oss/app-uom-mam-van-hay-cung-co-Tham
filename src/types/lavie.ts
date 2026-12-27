@@ -89,6 +89,31 @@ export interface SocraticSuggestion {
   purpose: string;
 }
 
+export interface OutlineRubricSection {
+  id: string;
+  partName: string;
+  requirement: string;
+  maxPoints: number;
+}
+
+export interface OutlineSectionGrade {
+  partName: string;
+  requirement: string;
+  maxPoints: number;
+  earnedPoints: number;
+  status: 'full' | 'partial' | 'missing';
+  feedback: string;
+}
+
+export interface TeacherGradingRubric {
+  enabled: boolean;
+  fileName?: string;
+  totalScale: number;
+  exactPromptDetail: string;
+  outlineText: string;
+  sections: OutlineRubricSection[];
+}
+
 export interface ImprovementItem {
   paragraphTag: string;
   issue: string;
@@ -144,6 +169,17 @@ export interface GradingResult {
   suggestedBadge: string;
   markdownReport: string;
   modelUsed?: string;
+  promptAccuracy?: {
+    adherenceScore: number;
+    topicStatus: string;
+    coveredRequirements: string[];
+    missingRequirements: string[];
+  };
+  outlineBreakdown?: {
+    totalScale: number;
+    earnedTotal: number;
+    sections: OutlineSectionGrade[];
+  };
 }
 
 export interface GradedSubmission {
