@@ -142,6 +142,76 @@ async function startServer() {
     res.json({ status: 'ok', service: APP_NAME });
   });
 
+  // Unified Gemini proxy endpoint (matches Vercel serverless api/gemini.ts so users never need an API key)
+  app.post('/api/gemini', async (req, res) => {
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
+      return res.status(503).json({
+        error:
+          'Máy chủ chưa cấu hình biến môi trường GEMINI_API_KEY. Bạn có thể thêm GEMINI_API_KEY vào file .env hoặc nhập khóa cá nhân tại nút "Cài đặt AI".',
+      });
+    }
+
+    const { parts, expectJson, systemInstruction, preferredModel } = req.body ?? {};
+    if (!Array.isArray(parts) || parts.length === 0) {
+      return res.status(400).json({ error: 'Thiếu nội dung gửi tới trợ lý AI.' });
+    }
+
+    const validPreferred = FALLBACK_MODELS.find((m) => m === preferredModel);
+    const chain = validPreferred
+      ? [validPreferred, ...FALLBACK_MODELS.filter((m) => m !== validPreferred)]
+      : [...FALLBACK_MODELS];
+
+    let lastRawError = 'Không nhận được phản hồi từ Gemini API.';
+
+    for (const model of chain) {
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const body: Record<string, unknown> = {
+          contents: [{ role: 'user', parts }],
+        };
+        if (typeof systemInstruction === 'string' && systemInstruction.trim()) {
+          body.systemInstruction = { parts: [{ text: systemInstruction }] };
+        }
+        if (expectJson) {
+          body.generationConfig = { responseMimeType: 'application/json' };
+        }
+
+        const upstream = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+
+        const payload = (await upstream.json().catch(() => null)) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          error?: { code?: number; status?: string; message?: string };
+        } | null;
+
+        if (!upstream.ok) {
+          const errCode = payload?.error?.code ?? upstream.status;
+          const errStatus = payload?.error?.status || upstream.statusText || 'API_ERROR';
+          const errMessage = payload?.error?.message || `HTTP ${upstream.status}`;
+          throw new Error(`${errCode} ${errStatus}: ${errMessage}`);
+        }
+
+        const text = payload?.candidates?.[0]?.content?.parts
+          ?.map((p) => p.text || '')
+          .join('')
+          .trim();
+        if (!text) {
+          throw new Error(`Model ${model} trả về phản hồi rỗng.`);
+        }
+
+        return res.json({ text, modelUsed: model });
+      } catch (err) {
+        lastRawError = err instanceof Error ? err.message : String(err);
+      }
+    }
+
+    return res.status(502).json({ error: lastRawError });
+  });
+
   // 0. Online Google Sheets Class Roster Database Sync (Read & Optional 2-Way Push)
   app.post('/api/sheets/roster', async (req, res) => {
     try {
