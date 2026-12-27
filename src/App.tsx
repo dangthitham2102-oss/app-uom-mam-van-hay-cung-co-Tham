@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { KeyRound, Sprout } from 'lucide-react';
+import { Settings, Sprout } from 'lucide-react';
 import ApiKeySettingsModal from './components/ApiKeySettingsModal';
 import ClassRosterManager from './components/ClassRosterManager';
 import FourLayerGrader from './components/FourLayerGrader';
@@ -67,10 +67,10 @@ export default function App() {
   const [activeView, setActiveView] = useState<LavieView>('student');
   const [graderDraft, setGraderDraft] = useState<StudentDraft>(draft);
 
-  // API Key & Model Settings State (persisted in localStorage per AI_INSTRUCTIONS.md)
+  // Optional AI Model & Backup API Key Settings (never blocks user entry!)
   const [apiKey, setApiKey] = useState<string>(() => getStoredApiKey());
   const [selectedModel, setSelectedModel] = useState<GeminiModelId>(() => getStoredModel());
-  const [settingsOpen, setSettingsOpen] = useState<boolean>(() => !getStoredApiKey());
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
 
   // Tutor Drawer State
   const [tutorOpen, setTutorOpen] = useState(false);
@@ -169,33 +169,16 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Persistent API Key Settings Button (always shows red helper text per AI_INSTRUCTIONS.md) + Tutor CTA */}
+          {/* Zone 3: Optional AI Model Settings + Tutor CTA (no mandatory API key barrier) */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                apiKey
-                  ? 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
-                  : 'border-red-300 bg-red-50 text-red-800 hover:bg-red-100'
-              }`}
-              title="Thiết lập Gemini API Key & Model AI"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+              title="Tùy chọn chọn Model AI (không bắt buộc nhập API Key)"
             >
-              <span className="relative shrink-0">
-                <KeyRound className="w-3.5 h-3.5" />
-                {apiKey && (
-                  <span
-                    className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 ring-1 ring-white"
-                    title="Đã lưu API Key"
-                  />
-                )}
-              </span>
-              <span className="flex flex-col items-start leading-tight">
-                <span className="font-semibold">Settings (API Key)</span>
-                <span className="text-[10px] font-semibold text-red-600">
-                  Lấy API key để sử dụng app
-                </span>
-              </span>
+              <Settings className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="hidden sm:inline">Cài đặt AI</span>
             </button>
 
             <button
@@ -346,10 +329,9 @@ export default function App() {
         </div>
       </footer>
 
-      {/* API Key & Model Selector Modal */}
+      {/* Optional AI Model & Backup Key Modal */}
       <ApiKeySettingsModal
         open={settingsOpen}
-        required={!apiKey}
         apiKey={apiKey}
         selectedModel={selectedModel}
         onSave={handleSaveApiSettings}
