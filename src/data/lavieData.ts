@@ -14,31 +14,19 @@ export const LAVIE_ASSETS = {
   readingRoom: '/src/assets/images/atelier_reading_room_1798362839600.jpg',
 } as const;
 
+export const STANDARD_ESSAY_GENRES: string[] = [
+  'Viết bài văn kể lại trải nghiệm/kỷ niệm',
+  'Viết bài văn biểu cảm về người thân/ sự việc',
+  'Viết bài văn phân tích đặc điểm nhân vật văn học',
+  'Viết bài văn nghị luận xã hội về vấn đề cần giải quyết',
+  'Viết bài văn phân tích tác phẩm văn học',
+];
+
 export const GENRES_BY_GRADE: Record<GradeLevel, string[]> = {
-  6: [
-    'Tự sự (Kể lại trải nghiệm đáng nhớ)',
-    'Miêu tả cảnh sinh hoạt',
-    'Ghi lại cảm xúc về bài thơ có yếu tố tự sự, miêu tả',
-    'Nghị luận (Trình bày ý kiến về hiện tượng đời sống)',
-  ],
-  7: [
-    'Tự sự (Kể lại sự việc có thật liên quan đến nhân vật lịch sử)',
-    'Biểu cảm về con người hoặc sự việc',
-    'Phân tích đặc điểm nhân vật trong tác phẩm văn học',
-    'Nghị luận về một vấn đề trong đời sống',
-  ],
-  8: [
-    'Nghị luận xã hội (Vấn đề đời sống & nhân cách)',
-    'Phân tích tác phẩm văn học (Truyện ngắn / Thơ thất ngôn)',
-    'Tự sự (Kể lại một chuyến đi hoặc hoạt động xã hội)',
-    'Thuyết minh giải thích một hiện tượng tự nhiên',
-  ],
-  9: [
-    'Nghị luận xã hội (Một vấn đề cần giải quyết)',
-    'Phân tích một tác phẩm văn học (Thơ song thất lục bát / Truyện thơ Nôm)',
-    'Tự sự sáng tạo (Viết truyện kể dựa trên tác phẩm đã đọc)',
-    'Nghị luận phân tích giá trị nghệ thuật và nội dung tác phẩm',
-  ],
+  6: [...STANDARD_ESSAY_GENRES],
+  7: [...STANDARD_ESSAY_GENRES],
+  8: [...STANDARD_ESSAY_GENRES],
+  9: [...STANDARD_ESSAY_GENRES],
 };
 
 export const FOCUS_ENCOURAGEMENTS: string[] = [
@@ -53,7 +41,7 @@ export const SAMPLE_ESSAYS: SampleEssayTemplate[] = [
   {
     id: 'sample-8-gratitude',
     gradeLevel: 8,
-    genre: 'Nghị luận xã hội (Vấn đề đời sống & nhân cách)',
+    genre: 'Viết bài văn nghị luận xã hội về vấn đề cần giải quyết',
     title: 'Suy nghĩ về giá trị của sự lắng nghe trong gia đình thời hiện đại',
     studentName: 'Nguyễn Minh Anh',
     excerptLabel: 'Lớp 8 · Nghị luận xã hội',
@@ -68,7 +56,7 @@ Tóm lại, biết lắng nghe chính là biểu hiện sâu sắc nhất của 
   {
     id: 'sample-9-kieu',
     gradeLevel: 9,
-    genre: 'Phân tích một tác phẩm văn học (Thơ song thất lục bát / Truyện thơ Nôm)',
+    genre: 'Viết bài văn phân tích tác phẩm văn học',
     title: 'Cảm nhận vẻ đẹp tâm trạng của Thúy Kiều qua tám câu cuối đoạn trích Kiều ở lầu Ngưng Bích',
     studentName: 'Trần Gia Huy',
     excerptLabel: 'Lớp 9 · Nghị luận văn học',
@@ -83,7 +71,7 @@ Qua tám câu thơ cuối, Nguyễn Du không chỉ thể hiện tài năng bậ
   {
     id: 'sample-6-memory',
     gradeLevel: 6,
-    genre: 'Tự sự (Kể lại trải nghiệm đáng nhớ)',
+    genre: 'Viết bài văn kể lại trải nghiệm/kỷ niệm',
     title: 'Kể lại một trải nghiệm khiến em trưởng thành hơn',
     studentName: 'Lê Thảo Vy',
     excerptLabel: 'Lớp 6 · Tự sự trải nghiệm',
@@ -148,7 +136,7 @@ export const INITIAL_SUBMISSIONS: GradedSubmission[] = [
     studentName: 'Nguyễn Minh Anh',
     className: '8A2',
     gradeLevel: 8,
-    genre: 'Nghị luận xã hội (Vấn đề đời sống & nhân cách)',
+    genre: 'Viết bài văn nghị luận xã hội về vấn đề cần giải quyết',
     title: 'Suy nghĩ về giá trị của sự lắng nghe trong gia đình thời hiện đại',
     essayText: SAMPLE_ESSAYS[0].content,
     wordCount: 342,
@@ -244,7 +232,7 @@ export const INITIAL_SUBMISSIONS: GradedSubmission[] = [
     studentName: 'Trần Gia Huy',
     className: '9A1',
     gradeLevel: 9,
-    genre: 'Phân tích một tác phẩm văn học (Thơ song thất lục bát / Truyện thơ Nôm)',
+    genre: 'Viết bài văn phân tích tác phẩm văn học',
     title: 'Cảm nhận vẻ đẹp tâm trạng của Thúy Kiều qua tám câu cuối đoạn trích Kiều ở lầu Ngưng Bích',
     essayText: SAMPLE_ESSAYS[1].content,
     wordCount: 318,
@@ -331,7 +319,7 @@ export const INITIAL_SUBMISSIONS: GradedSubmission[] = [
     studentName: 'Phạm Hoàng Nam',
     className: '8A2',
     gradeLevel: 8,
-    genre: 'Nghị luận xã hội (Vấn đề đời sống & nhân cách)',
+    genre: 'Viết bài văn nghị luận xã hội về vấn đề cần giải quyết',
     title: 'Vai trò của tinh thần tự học đối với học sinh THCS',
     essayText:
       'Trong thời đại ngày nay tri thức nhân loại tăng lên rất nhanh nên tinh thần tự học là điều không thể thiếu đối với mỗi học sinh. Tự học là tự mình tìm tòi nghiên cứu kiến thức mà không cần thầy cô nhắc nhở quá nhiều. Khi biết tự học chúng ta sẽ nhớ bài lâu hơn và chủ động hơn trong cuộc sống. Tuy nhiên vẫn còn nhiều bạn lười biếng chỉ chơi game và chép bài mẫu trên mạng. Em thấy chúng ta cần lập thời gian biểu hợp lý để rèn luyện tính tự giác mỗi ngày.',
