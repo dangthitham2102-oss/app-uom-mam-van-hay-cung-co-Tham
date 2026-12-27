@@ -482,7 +482,7 @@ export default function StudentStudio({
         <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200">
             <div>
-              <h2 className="text-xl font-semibold text-slate-900">01. Bàn viết Tự luận THCS</h2>
+              <h2 className="text-xl font-semibold text-slate-900">01. LUYỆN VIẾT VĂN</h2>
               <p className="text-xs text-slate-500 mt-1">
                 Chọn khối lớp, thể loại theo chương trình GDPT 2018 và bắt đầu triển khai ý tưởng
               </p>
