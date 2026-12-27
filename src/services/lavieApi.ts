@@ -64,10 +64,10 @@ function safeParseJson<T>(rawText: string | undefined): T {
 }
 
 /**
- * Calls the Gemini REST API directly from the browser using the user's localStorage API Key.
- * Automatically retries immediately across the fallback chain:
- * selected model -> remaining models in [gemini-3-flash-preview, gemini-3-pro-preview, gemini-2.5-flash].
- * Throws the exact raw API error (e.g. "429 RESOURCE_EXHAUSTED: ...") if every model fails.
+ * Calls Gemini seamlessly:
+ * - If user entered a personal backup API Key in Settings (localStorage), calls Gemini REST directly with automatic model fallback.
+ * - Otherwise (default — NO API key required from users!), calls the app's built-in /api/gemini proxy
+ *   (Vercel Serverless Function / Express server) using the owner's GEMINI_API_KEY env var.
  */
 async function generateWithFallback(params: {
   parts: GeminiContentPart[];
@@ -75,14 +75,45 @@ async function generateWithFallback(params: {
   systemInstruction?: string;
   onModelAttempt?: (model: string, attemptIndex: number) => void;
 }): Promise<{ text: string; modelUsed: string }> {
-  const apiKey = getStoredApiKey();
-  if (!apiKey) {
-    throw new Error(
-      'Chưa có Gemini API Key. Vui lòng nhập API key tại Settings (API Key) từ https://aistudio.google.com/api-keys.'
-    );
+  const personalApiKey = getStoredApiKey();
+  const preferredModel = getStoredModel();
+
+  if (!personalApiKey) {
+    params.onModelAttempt?.(preferredModel, 0);
+    const response = await fetch('/api/gemini', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        parts: params.parts,
+        expectJson: Boolean(params.expectJson),
+        systemInstruction: params.systemInstruction ?? APP_SYSTEM_INSTRUCTION,
+        preferredModel,
+      }),
+    });
+
+    const contentType = response.headers.get('content-type') || '';
+    const data = contentType.includes('application/json')
+      ? ((await response.json().catch(() => ({}))) as {
+          text?: string;
+          modelUsed?: string;
+          error?: string;
+        })
+      : {};
+
+    if (!response.ok || !data.text) {
+      throw new Error(
+        data.error ||
+          `Không thể kết nối máy chủ AI (mã ${response.status}). Hãy đảm bảo đã cấu hình biến GEMINI_API_KEY trên Vercel hoặc nhập khóa dự phòng tại nút "Cài đặt AI".`
+      );
+    }
+
+    return {
+      text: data.text.trim(),
+      modelUsed: data.modelUsed || preferredModel,
+    };
   }
 
-  const chain = buildModelFallbackChain(getStoredModel());
+  const chain = buildModelFallbackChain(preferredModel);
   let lastRawError = 'Không nhận được phản hồi từ Gemini API.';
 
   for (let i = 0; i < chain.length; i += 1) {
@@ -90,7 +121,7 @@ async function generateWithFallback(params: {
     params.onModelAttempt?.(model, i);
 
     try {
-      const endpoint = `${GEMINI_REST_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const endpoint = `${GEMINI_REST_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(personalApiKey)}`;
       const body: Record<string, unknown> = {
         systemInstruction: {
           parts: [{ text: params.systemInstruction ?? APP_SYSTEM_INSTRUCTION }],
@@ -140,25 +171,6 @@ async function generateWithFallback(params: {
   }
 
   throw new Error(lastRawError);
-}
-
-async function postServerFallback<T>(url: string, payload: unknown): Promise<T> {
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  const contentType = response.headers.get('content-type') || '';
-  if (!contentType.includes('application/json')) {
-    throw new Error(
-      'Chưa có Gemini API Key. Vui lòng nhập API key tại Settings (API Key) từ https://aistudio.google.com/api-keys.'
-    );
-  }
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(data.error || `Yêu cầu thất bại (mã ${response.status}).`);
-  }
-  return data as T;
 }
 
 export function createInitialGradingSteps(): GradingPipelineStep[] {
@@ -268,7 +280,6 @@ export async function requestEssayGradingPipeline(
   },
   onStepUpdate?: (steps: GradingPipelineStep[], checkpoint: GradingPipelineCheckpoint) => void
 ): Promise<GradingResult> {
-  const apiKey = getStoredApiKey();
   const signature = makeEssaySignature(params);
   const checkpoint: GradingPipelineCheckpoint =
     params.checkpoint && params.checkpoint.essaySignature === signature
@@ -294,27 +305,6 @@ export async function requestEssayGradingPipeline(
       steps.map((s) => ({ ...s })),
       { ...checkpoint }
     );
-
-  // If no client API key is stored, try local Express server fallback
-  if (!apiKey) {
-    steps[0].status = 'running';
-    emit();
-    try {
-      const serverResult = await postServerFallback<GradingResult>('/api/lavie/grade', params);
-      for (const s of steps) s.status = 'completed';
-      emit();
-      return serverResult;
-    } catch (err) {
-      const rawErr = extractRawError(err);
-      steps[0].status = 'error';
-      steps[0].errorMessage = rawErr;
-      for (let i = 1; i < steps.length; i += 1) {
-        steps[i].status = 'stopped';
-      }
-      emit();
-      throw err;
-    }
-  }
 
   const trimmedEssay = params.essay.trim().slice(0, 12000);
   const roleDesc =
@@ -664,10 +654,6 @@ export async function requestBrainstorm(params: {
   genre: string;
   currentThoughts: string;
 }): Promise<BrainstormResult> {
-  if (!getStoredApiKey()) {
-    return postServerFallback<BrainstormResult>('/api/lavie/brainstorm', params);
-  }
-
   const prompt = `Học sinh lớp ${params.gradeLevel} đang cần hỗ trợ Brainstorming cho đề bài Ngữ văn (Thể loại: ${params.genre}, Chương trình GDPT 2018).
 Đề bài: "${params.promptTopic.trim().slice(0, 500)}"
 Ý tưởng hiện tại của học sinh: "${params.currentThoughts.trim().slice(0, 2000) || 'Học sinh đang bí ý tưởng ban đầu.'}"
@@ -721,13 +707,6 @@ export async function requestLavieChat(params: {
   history: ChatMessage[];
   contextSummary?: string;
 }): Promise<{ reply: string; modelUsed?: string }> {
-  if (!getStoredApiKey()) {
-    return postServerFallback<{ reply: string }>('/api/lavie/chat', {
-      ...params,
-      history: params.history.map((m) => ({ role: m.role, text: m.text })),
-    });
-  }
-
   const roleLabel =
     params.role === 'teacher'
       ? 'Giáo viên Ngữ văn THCS (xưng Trợ lý, gọi Thầy/Cô; giọng khách quan, sư phạm, phân tích sâu GDPT 2018)'
@@ -770,10 +749,6 @@ export async function requestProgressReport(params: {
     improvements: string[];
   }>;
 }): Promise<ProgressReportResult> {
-  if (!getStoredApiKey()) {
-    return postServerFallback<ProgressReportResult>('/api/lavie/report', params);
-  }
-
   const prompt = `Hãy lập Báo cáo Tiến độ & Lộ trình Phát triển Năng lực Ngữ văn THCS (GDPT 2018) cho đối tượng: ${
     params.role === 'teacher'
       ? 'Giáo viên bộ môn (phân tích dữ liệu sư phạm)'
