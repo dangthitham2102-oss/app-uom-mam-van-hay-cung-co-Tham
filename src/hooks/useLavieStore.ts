@@ -3,6 +3,7 @@ import {
   INITIAL_CLASS_ROSTER,
   INITIAL_GAMIFICATION,
   INITIAL_SUBMISSIONS,
+  STANDARD_ESSAY_GENRES,
 } from '../data/lavieData';
 import {
   fetchRosterFromGoogleSheet,
@@ -40,7 +41,7 @@ export interface StudentDraft {
 const DEFAULT_DRAFT: StudentDraft = {
   title: 'Suy nghĩ về giá trị của sự lắng nghe trong gia đình thời hiện đại',
   gradeLevel: 8,
-  genre: 'Nghị luận xã hội (Vấn đề đời sống & nhân cách)',
+  genre: 'Viết bài văn nghị luận xã hội về vấn đề cần giải quyết',
   content: '',
 };
 
@@ -62,7 +63,7 @@ const INITIAL_ASSIGNMENTS: HomeworkAssignment[] = [
     title: 'Suy nghĩ về giá trị của sự lắng nghe trong gia đình thời hiện đại',
     className: '8A2',
     gradeLevel: 8,
-    genre: 'Nghị luận xã hội (Vấn đề đời sống & nhân cách)',
+    genre: 'Viết bài văn nghị luận xã hội về vấn đề cần giải quyết',
     instructions:
       'Viết bài văn nghị luận khoảng 350–450 chữ. Bắt buộc có ít nhất 1 dẫn chứng đời sống hoặc tác phẩm văn học cụ thể.',
     dueDate: '2026-12-30',
@@ -73,7 +74,7 @@ const INITIAL_ASSIGNMENTS: HomeworkAssignment[] = [
     title: 'Phân tích nghệ thuật tả cảnh ngụ tình trong tám câu cuối Kiều ở lầu Ngưng Bích',
     className: '9A1',
     gradeLevel: 9,
-    genre: 'Phân tích một tác phẩm văn học (Thơ song thất lục bát / Truyện thơ Nôm)',
+    genre: 'Viết bài văn phân tích tác phẩm văn học',
     instructions:
       'Trích dẫn chính xác từng cặp lục bát, làm rõ giá trị của điệp ngữ "Buồn trông" và hệ thống từ láy gợi hình, gợi thanh.',
     dueDate: '2026-12-31',
@@ -154,9 +155,13 @@ export function useLavieStore() {
         INITIAL_GAMIFICATION,
     })
   );
-  const [draft, setDraft] = useState<StudentDraft>(() =>
-    readStorage<StudentDraft>(DRAFT_KEY, DEFAULT_DRAFT)
-  );
+  const [draft, setDraft] = useState<StudentDraft>(() => {
+    const stored = readStorage<StudentDraft>(DRAFT_KEY, DEFAULT_DRAFT);
+    if (!STANDARD_ESSAY_GENRES.includes(stored.genre)) {
+      return { ...stored, genre: DEFAULT_DRAFT.genre };
+    }
+    return stored;
+  });
   const [sheetConfig, setSheetConfig] = useState<GoogleSheetConfig>(() =>
     readStorage<GoogleSheetConfig>(SHEET_CONFIG_KEY, DEFAULT_SHEET_CONFIG)
   );
