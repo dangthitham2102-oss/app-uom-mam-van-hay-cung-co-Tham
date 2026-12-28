@@ -40,7 +40,7 @@ export interface StudentDraft {
 const DEFAULT_DRAFT: StudentDraft = {
   title: 'Suy nghĩ về giá trị của sự lắng nghe trong gia đình thời hiện đại',
   gradeLevel: 8,
-  genre: 'Nghị luận xã hội (Vấn đề đời sống & nhân cách)',
+  genre: 'Viết bài văn nghị luận xã hội về vấn đề cần giải quyết',
   content: '',
 };
 
@@ -62,9 +62,9 @@ const INITIAL_ASSIGNMENTS: HomeworkAssignment[] = [
     title: 'Suy nghĩ về giá trị của sự lắng nghe trong gia đình thời hiện đại',
     className: '8A2',
     gradeLevel: 8,
-    genre: 'Nghị luận xã hội (Vấn đề đời sống & nhân cách)',
+    genre: 'Viết bài văn nghị luận xã hội về vấn đề cần giải quyết',
     instructions:
-      'Viết bài văn nghị luận khoảng 350–450 chữ. Bắt buộc có ít nhất 1 dẫn chứng đời sống hoặc tác phẩm văn học cụ thể.',
+      'Viết bài văn nghị luận khoảng 350–450 chữ. Đảm bảo cấu trúc 5 tiêu chí (Mở bài, hệ thống luận điểm + bằng chứng, ý kiến trái chiều & phản bác, giải pháp khả thi, Kết bài).',
     dueDate: '2026-12-30',
     createdAt: '2026-12-26',
   },
@@ -73,7 +73,7 @@ const INITIAL_ASSIGNMENTS: HomeworkAssignment[] = [
     title: 'Phân tích nghệ thuật tả cảnh ngụ tình trong tám câu cuối Kiều ở lầu Ngưng Bích',
     className: '9A1',
     gradeLevel: 9,
-    genre: 'Phân tích một tác phẩm văn học (Thơ song thất lục bát / Truyện thơ Nôm)',
+    genre: 'Viết bài văn phân tích tác phẩm văn học',
     instructions:
       'Trích dẫn chính xác từng cặp lục bát, làm rõ giá trị của điệp ngữ "Buồn trông" và hệ thống từ láy gợi hình, gợi thanh.',
     dueDate: '2026-12-31',
