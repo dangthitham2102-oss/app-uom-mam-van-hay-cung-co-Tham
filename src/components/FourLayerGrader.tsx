@@ -13,11 +13,11 @@ import {
   ClipboardCheck,
   CloudUpload,
   Copy,
+  Cpu,
   Download,
   FileCheck2,
   FileUp,
   HelpCircle,
-  KeyRound,
   Layers,
   Loader2,
   Printer,
@@ -634,8 +634,8 @@ export default function FourLayerGrader({
                   onClick={onOpenApiSettings}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-red-300 bg-white text-red-800 font-medium hover:bg-red-50"
                 >
-                  <KeyRound className="w-3.5 h-3.5" />
-                  Đổi API Key / Model
+                  <Cpu className="w-3.5 h-3.5" />
+                  Đổi Model AI
                 </button>
               </div>
             </div>
