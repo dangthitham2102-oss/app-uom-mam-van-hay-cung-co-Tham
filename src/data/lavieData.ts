@@ -54,6 +54,25 @@ Thực tế cho thấy, nhiều hiểu lầm đáng tiếc trong gia đình khô
 Tóm lại, biết lắng nghe chính là biểu hiện sâu sắc nhất của tình yêu thương. Khi mỗi thành viên đều sẵn sàng chậm lại một nhịp để nghe nhau nói, ngôi nhà sẽ thực sự trở thành chốn bình yên nuôi dưỡng tâm hồn chúng ta trưởng thành.`,
   },
   {
+    id: 'sample-9-nature',
+    gradeLevel: 9,
+    genre: 'Viết bài văn nghị luận xã hội về vấn đề cần giải quyết',
+    title: 'Viết bài văn nghị luận về vấn đề cần giải quyết: Con người trong mối quan hệ hài hòa với tự nhiên trước thách thức biến đổi khí hậu và rác thải nhựa',
+    studentName: 'Trần Gia Huy',
+    excerptLabel: 'Lớp 9 · NLXH Con người & Tự nhiên',
+    content: `Từ thuở sơ khai, thiên nhiên đã là ngôi nhà chung che chở và nuôi dưỡng sự sống của nhân loại. Thế nhưng, trong thế kỉ XXI, trước tốc độ công nghiệp hóa chóng mặt, tình trạng ô nhiễm môi trường, rác thải nhựa và biến đổi khí hậu đang đặt mối quan hệ giữa con người với tự nhiên trước ngưỡng báo động đỏ. Việc bàn luận nghiêm túc để tìm hướng giải quyết hài hòa mối quan hệ này là đòi hỏi cấp thiết của thời đại chúng ta.
+
+Trước hết, cần nhận thức rõ bản chất mối quan hệ giữa con người và tự nhiên là mối quan hệ cộng sinh, nương tựa lẫn nhau chứ không phải chinh phục một chiều. Con người là một bộ phận của hệ sinh thái, mọi nguồn sống từ không khí, nước sạch, lương thực đến năng lượng đều bắt nguồn từ thiên nhiên. Thực tế chứng minh rằng khi con người ứng xử nhân văn và biết bảo vệ tự nhiên, chúng ta sẽ gặt hái những lợi ích bền vững to lớn. Tại nhiều địa phương ven biển miền Trung Việt Nam, phong trào trồng lại rừng ngập mặn không chỉ tạo bức tường xanh chắn sóng bão mà còn hồi sinh nguồn thủy sản, mang lại sinh kế ổn định cho hàng nghìn hộ dân.
+
+Ngược lại, khi con người khai thác cạn kiệt tài nguyên và xả thải bừa bãi, hậu quả mà chính chúng ta phải gánh chịu vô cùng nặng nề. Những trận bão lũ lịch sử, hạn hán kéo dài, xâm nhập mặn ở Đồng bằng sông Cửu Long hay tình trạng bụi mịn bao phủ các đô thị lớn đều là lời cảnh báo khắc nghiệt của tự nhiên. Theo thống kê của các tổ chức môi trường, mỗi năm hàng triệu tấn rác thải nhựa đổ ra đại dương, đe dọa trực tiếp chuỗi thức ăn và sức khỏe của chính loài người.
+
+Có ý kiến cho rằng để phát triển kinh tế nhanh chóng, chúng ta buộc phải đánh đổi một phần môi trường rồi mới quay lại khắc phục sau. Quan điểm ấy thực chất rất thiển cận và nguy hiểm. Bởi lẽ một cánh rừng nguyên sinh bị tàn phá cần hàng trăm năm mới phục hồi, còn sức khỏe con người và những loài sinh vật tuyệt chủng thì không tiền bạc nào mua lại được. Kinh tế chỉ thực sự phát triển khi đi đôi với bảo vệ hệ sinh thái.
+
+Để giải quyết vấn đề này một cách khả thi, cần sự chung tay đồng bộ từ cộng đồng tới mỗi cá nhân. Nhà nước cần thực thi nghiêm pháp luật bảo vệ môi trường, khuyến khích năng lượng tái tạo và kinh tế tuần hoàn. Nhà trường và gia đình cần giáo dục ý thức sống xanh thông qua các hoạt động thực tế. Với bản thân em, là một học sinh lớp 9, em bắt đầu từ những hành động nhỏ nhưng bền bỉ: mang bình nước cá nhân thay vì dùng chai nhựa một lần, phân loại rác tại nguồn, tiết kiệm điện nước và tích cực tham gia các chiến dịch trồng cây xanh ở trường lớp.
+
+Tóm lại, nhận thức đúng đắn và giải quyết hiệu quả mối quan hệ giữa con người với tự nhiên chính là chìa khóa bảo vệ tương lai của hành tinh. Chỉ khi biết sống hài hòa, trân trọng từng mầm xanh và dòng nước, con người mới thực sự làm chủ vận mệnh và xây dựng một cuộc sống văn minh, bền vững.`,
+  },
+  {
     id: 'sample-9-kieu',
     gradeLevel: 9,
     genre: 'Viết bài văn phân tích tác phẩm văn học',
