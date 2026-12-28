@@ -1,3 +1,10 @@
+import {
+  clampQuarter,
+  formatRubricPromptBlock,
+  formatViScore,
+  getWritingRubricSpec,
+  resolveScoringBand10,
+} from '../data/writingRubrics';
 import type {
   BrainstormResult,
   ChatMessage,
@@ -8,6 +15,8 @@ import type {
   GradingResult,
   ProgressReportResult,
   UserRole,
+  WritingRubricAssessment,
+  WritingRubricSubItem,
 } from '../types/lavie';
 import {
   buildModelFallbackChain,
@@ -48,6 +57,25 @@ function extractRawError(err: unknown): string {
     return String((err as { message?: unknown }).message);
   }
   return String(err);
+}
+
+function isTransientError(code?: number, message = ''): boolean {
+  const upper = message.toUpperCase();
+  return (
+    code === 429 ||
+    code === 500 ||
+    code === 502 ||
+    code === 503 ||
+    code === 504 ||
+    upper.includes('RESOURCE_EXHAUSTED') ||
+    upper.includes('UNAVAILABLE') ||
+    upper.includes('OVERLOADED') ||
+    upper.includes('RATE_LIMIT')
+  );
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
 function safeParseJson<T>(rawText: string | undefined): T {
@@ -115,58 +143,73 @@ async function generateWithFallback(params: {
 
   const chain = buildModelFallbackChain(preferredModel);
   let lastRawError = 'Không nhận được phản hồi từ Gemini API.';
+  let sawTransient = false;
 
-  for (let i = 0; i < chain.length; i += 1) {
-    const model = chain[i];
-    params.onModelAttempt?.(model, i);
+  for (let pass = 0; pass < 2; pass += 1) {
+    if (pass > 0) {
+      if (!sawTransient) break;
+      await sleepMs(1800);
+    }
 
-    try {
-      const endpoint = `${GEMINI_REST_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(personalApiKey)}`;
-      const body: Record<string, unknown> = {
-        systemInstruction: {
-          parts: [{ text: params.systemInstruction ?? APP_SYSTEM_INSTRUCTION }],
-        },
-        contents: [
-          {
-            role: 'user',
-            parts: params.parts,
+    for (let i = 0; i < chain.length; i += 1) {
+      const model = chain[i];
+      params.onModelAttempt?.(model, i);
+
+      try {
+        const endpoint = `${GEMINI_REST_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(personalApiKey)}`;
+        const body: Record<string, unknown> = {
+          systemInstruction: {
+            parts: [{ text: params.systemInstruction ?? APP_SYSTEM_INSTRUCTION }],
           },
-        ],
-      };
-
-      if (params.expectJson) {
-        body.generationConfig = {
-          responseMimeType: 'application/json',
+          contents: [
+            {
+              role: 'user',
+              parts: params.parts,
+            },
+          ],
         };
+
+        if (params.expectJson) {
+          body.generationConfig = {
+            responseMimeType: 'application/json',
+          };
+        }
+
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+
+        const payload = (await response.json().catch(() => null)) as GeminiRestResponse | null;
+
+        if (!response.ok) {
+          const errCode = payload?.error?.code ?? response.status;
+          const errStatus = payload?.error?.status || response.statusText || 'API_ERROR';
+          const errMessage = payload?.error?.message || `HTTP ${response.status}`;
+          if (isTransientError(errCode, `${errStatus} ${errMessage}`)) {
+            sawTransient = true;
+          }
+          throw new Error(`[${model}] ${errCode} ${errStatus}: ${errMessage}`);
+        }
+
+        const text = payload?.candidates?.[0]?.content?.parts
+          ?.map((p) => p.text || '')
+          .join('')
+          .trim();
+
+        if (!text) {
+          throw new Error(`[${model}] trả về phản hồi rỗng.`);
+        }
+
+        return { text, modelUsed: model };
+      } catch (err) {
+        const msg = extractRawError(err);
+        if (isTransientError(undefined, msg)) {
+          sawTransient = true;
+        }
+        lastRawError = msg;
       }
-
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-
-      const payload = (await response.json().catch(() => null)) as GeminiRestResponse | null;
-
-      if (!response.ok) {
-        const errCode = payload?.error?.code ?? response.status;
-        const errStatus = payload?.error?.status || response.statusText || 'API_ERROR';
-        const errMessage = payload?.error?.message || `HTTP ${response.status}`;
-        throw new Error(`${errCode} ${errStatus}: ${errMessage}`);
-      }
-
-      const text = payload?.candidates?.[0]?.content?.parts
-        ?.map((p) => p.text || '')
-        .join('')
-        .trim();
-
-      if (!text) {
-        throw new Error(`Model ${model} trả về phản hồi rỗng.`);
-      }
-
-      return { text, modelUsed: model };
-    } catch (err) {
-      lastRawError = extractRawError(err);
     }
   }
 
@@ -177,26 +220,26 @@ export function createInitialGradingSteps(): GradingPipelineStep[] {
   return [
     {
       id: 'layer-1',
-      title: 'Tầng 1: Kỹ thuật & Hán–Việt',
-      subtitle: 'Rà soát chính tả, ngữ pháp, dấu câu và dùng từ',
+      title: 'Tầng 1: Kỹ thuật & Chính tả – Ngữ pháp (Mục d · 0,5đ)',
+      subtitle: 'Rà soát chính tả, ngữ pháp, dùng từ, đặt câu và giải nghĩa Hán–Việt',
       status: 'pending',
     },
     {
       id: 'layer-2',
-      title: 'Tầng 2: Cấu trúc & Mạch lạc',
-      subtitle: 'Kiểm tra Mở – Thân – Kết và liên kết đoạn văn',
+      title: 'Tầng 2: Cấu trúc 3 phần & Yêu cầu đề (Mục a–b · 1,0đ)',
+      subtitle: 'Kiểm tra Mở – Thân – Kết, xác định đúng vấn đề nghị luận & mạch lạc',
       status: 'pending',
     },
     {
       id: 'layer-3',
-      title: 'Tầng 3: Nội dung, Tu từ & Chính trực',
-      subtitle: 'Đánh giá lý lẽ, cảm xúc, biện pháp tu từ & độ nguyên bản',
+      title: 'Tầng 3: Nội dung, Sáng tạo & Chính trực (Mục c–e · 8,5đ)',
+      subtitle: 'Chấm chi tiết Mở–Thân–Kết, luận điểm, phản bác, giải pháp & độ nguyên bản',
       status: 'pending',
     },
     {
       id: 'layer-4',
-      title: 'Tầng 4: Gợi mở Socratic & Tổng hợp',
-      subtitle: 'Chấm điểm Rubric 5 tiêu chí, câu hỏi gợi mở & báo cáo Markdown',
+      title: 'Tầng 4: Biểu điểm 10,0 & Gợi mở Socratic',
+      subtitle: 'Tổng hợp điểm a–e, xếp mức Hướng dẫn chấm, câu hỏi Socratic & báo cáo',
       status: 'pending',
     },
   ];
@@ -205,21 +248,39 @@ export function createInitialGradingSteps(): GradingPipelineStep[] {
 interface Step1Output {
   spelling: number;
   grammar: number;
+  d_score: number;
+  d_comment: string;
   summary: string;
   issues: { excerpt: string; issue: string; suggestion: string; hanVietNote?: string }[];
 }
 
 interface Step2Output {
   structure: number;
+  a_score: number;
+  a_comment: string;
+  b_score: number;
+  b_comment: string;
   openingStatus: string;
   bodyStatus: string;
   conclusionStatus: string;
   coherenceFeedback: string;
 }
 
+interface Step3SubItemOutput {
+  id: string;
+  label?: string;
+  score: number;
+  status: 'achieved' | 'partial' | 'missing';
+  detail: string;
+}
+
 interface Step3Output {
   content: number;
   emotion: number;
+  c_subItems: Step3SubItemOutput[];
+  c_comment: string;
+  e_score: number;
+  e_comment: string;
   argumentDepth: string;
   emotionalNuance: string;
   literaryDevicesDetected: string[];
@@ -236,7 +297,6 @@ interface Step3Output {
 
 interface Step4Output {
   gdpt2018Alignment: string;
-  predictedScore: number;
   socraticSuggestions: { paragraphTag: string; question: string; purpose: string }[];
   conclusionAdvice: string;
   xpEarned: number;
@@ -307,15 +367,19 @@ export async function requestEssayGradingPipeline(
     );
 
   const trimmedEssay = params.essay.trim().slice(0, 12000);
+  const rubricSpec = getWritingRubricSpec(params.genre);
+  const rubricPromptBlock = formatRubricPromptBlock(params.genre);
   const roleDesc =
     params.role === 'teacher'
       ? 'Giáo viên Ngữ văn (xưng Trợ lý, gọi Thầy/Cô)'
       : `Học sinh ${params.studentName || 'em'} (xưng Trợ lý, gọi Em/Bạn)`;
 
   const sharedContext = `Khối lớp: Lớp ${params.gradeLevel} (GDPT 2018)
-Thể loại: ${params.genre}
+Thể loại phần Viết: ${params.genre}
 Đề bài / Tiêu đề: ${params.title}
 Đối tượng xem báo cáo: ${roleDesc}
+
+${rubricPromptBlock}
 
 === BÀI VIẾT CỦA HỌC SINH ===
 ${trimmedEssay}
@@ -332,7 +396,7 @@ ${trimmedEssay}
 
   let lastModelUsed: string = getStoredModel();
 
-  // STEP 1: Technical & Han-Viet
+  // STEP 1: Technical, Spelling & Grammar (Rubric item d: 0.5 points)
   if (!checkpoint.step1Data) {
     steps[0].status = 'running';
     steps[0].errorMessage = undefined;
@@ -348,11 +412,17 @@ ${trimmedEssay}
           {
             text: `${sharedContext}
 
-Hãy thực hiện Tầng 1 (Kỹ thuật: chính tả, ngữ pháp, dấu câu, cách dùng từ và giải nghĩa từ Hán–Việt nếu cần).
+Hãy thực hiện Tầng 1: Chấm **Mục d. Chính tả, ngữ pháp (tối đa 0,5 điểm, bước điểm 0,25: chỉ chọn 0 / 0.25 / 0.5)** theo đúng biểu điểm môn Ngữ văn phần Viết ở trên, đồng thời rà soát lỗi chính tả, dùng từ, đặt câu, dấu câu và giải nghĩa từ Hán–Việt nếu cần.
+- Nếu trình bày mạch lạc, không mắc hoặc chỉ mắc 1–2 lỗi rất nhỏ: d_score = 0.5.
+- Nếu mắc một vài lỗi chính tả, dùng từ, đặt câu làm ảnh hưởng nhẹ độ mạch lạc: d_score = 0.25.
+- Nếu mắc nhiều lỗi chính tả, diễn đạt lủng củng hoặc bỏ giấy trắng/vô nghĩa: d_score = 0.
+
 Trả về JSON theo đúng cấu trúc:
 {
   "spelling": 8.5,
   "grammar": 8.5,
+  "d_score": 0.5,
+  "d_comment": "Nhận xét cụ thể cho Mục d (Chính tả, ngữ pháp — thang 0,5 điểm)",
   "summary": "Nhận xét tổng quan ngắn gọn tầng kỹ thuật",
   "issues": [
     {
@@ -372,13 +442,14 @@ Trả về JSON theo đúng cấu trúc:
       steps[0].status = 'completed';
       steps[0].modelUsed = res1.modelUsed;
       emit();
+      await sleepMs(350);
     } catch (err) {
       markFailure(0, extractRawError(err));
       throw err;
     }
   }
 
-  // STEP 2: Structure & Coherence
+  // STEP 2: 3-Part Essay Structure & Topic Identification (Rubric items a: 0.5 + b: 0.5)
   if (!checkpoint.step2Data) {
     steps[1].status = 'running';
     steps[1].errorMessage = undefined;
@@ -394,10 +465,17 @@ Trả về JSON theo đúng cấu trúc:
           {
             text: `${sharedContext}
 
-Hãy thực hiện Tầng 2 (Cấu trúc: đánh giá bố cục Mở – Thân – Kết, tính liên kết giữa các đoạn và sự thống nhất chủ đề theo chuẩn GDPT 2018 Lớp ${params.gradeLevel}).
+Hãy thực hiện Tầng 2: Chấm **Mục a. Đảm bảo cấu trúc bài văn (tối đa 0,5 điểm)** và **Mục b. Xác định đúng yêu cầu của đề (tối đa 0,5 điểm)** theo đúng biểu điểm môn Ngữ văn phần Viết ở trên (bước điểm 0,25: chỉ chọn 0 / 0.25 / 0.5 cho mỗi mục):
+- Mục a (0,5đ): Đủ rõ 3 phần Mở bài, Thân bài, Kết bài = 0.5; thiếu 1 phần hoặc viết gộp thành 1 đoạn không tách phần = 0.25; bỏ trống/rời rạc vô nghĩa = 0.
+- Mục b (0,5đ): Xác định đúng kiểu bài và đúng vấn đề đề bài yêu cầu = 0.5; xác định còn chung chung hoặc hơi lệch trọng tâm = 0.25; lạc đề hoặc vô nghĩa = 0.
+
 Trả về JSON đúng cấu trúc:
 {
   "structure": 8.5,
+  "a_score": 0.5,
+  "a_comment": "Nhận xét cụ thể Mục a (Cấu trúc 3 phần Mở – Thân – Kết)",
+  "b_score": 0.5,
+  "b_comment": "Nhận xét cụ thể Mục b (Mức độ xác định đúng yêu cầu kiểu bài và vấn đề đề ra)",
   "openingStatus": "Đánh giá Mở bài",
   "bodyStatus": "Đánh giá Thân bài",
   "conclusionStatus": "Đánh giá Kết bài",
@@ -412,18 +490,26 @@ Trả về JSON đúng cấu trúc:
       steps[1].status = 'completed';
       steps[1].modelUsed = res2.modelUsed;
       emit();
+      await sleepMs(350);
     } catch (err) {
       markFailure(1, extractRawError(err));
       throw err;
     }
   }
 
-  // STEP 3: Content, Tone, Literary Devices & Academic Integrity
+  // STEP 3: Core Content (Item c: 8.0), Creativity (Item e: 0.5), Literary Devices & Academic Integrity
   if (!checkpoint.step3Data) {
     steps[2].status = 'running';
     steps[2].errorMessage = undefined;
     emit();
     try {
+      const expectedSubItemsJson = rubricSpec.c_subItems
+        .map(
+          (item) =>
+            `    { "id": "${item.id}", "label": "${item.label}", "score": ${Math.max(0, Number((item.maxScore * 0.75).toFixed(2)))}, "status": "achieved | partial | missing", "detail": "Nhận xét chi tiết, trích dẫn dẫn chứng thực tế trong bài làm (nếu thiếu ghi rõ bài chưa có phần này)" }`
+        )
+        .join(',\n');
+
       const res3 = await generateWithFallback({
         expectJson: true,
         onModelAttempt: (model) => {
@@ -434,20 +520,35 @@ Trả về JSON đúng cấu trúc:
           {
             text: `${sharedContext}
 
-Hãy thực hiện Tầng 3 (Nội dung, Sắc thái biểu cảm, Biện pháp tu từ và Kiểm soát Chính trực học thuật / nguy cơ sao chép văn mẫu).
+Hãy thực hiện Tầng 3: Chấm nghiêm ngặt, khách quan **Mục c. Nội dung (tối đa 8,0 điểm)** theo từng tiểu mục bắt buộc của kiểu bài và **Mục e. Sáng tạo (tối đa 0,5 điểm, bước 0,25: 0 / 0.25 / 0.5)**, đồng thời phân tích biện pháp tu từ và kiểm soát chính trực học thuật.
+
+QUY TẮC CHẤM NGHIÊM NGẶT CHO MỤC c (tổng tối đa 8,0 điểm, bước điểm 0,25 cho từng tiểu mục):
+- Phải chấm đúng từng tiểu mục với đúng "id" sau (không được bỏ sót mục nào):
+${rubricSpec.c_subItems
+  .map((item) => `  • id="${item.id}" (${item.label}) — điểm tối đa: ${item.maxScore} — yêu cầu: ${item.requirement}`)
+  .join('\n')}
+- Nếu bài học sinh KHÔNG có phần nào (ví dụ không nêu ý kiến trái chiều và phản bác, hoặc không có giải pháp khả thi, hoặc thiếu bằng chứng thực tế), bắt buộc đánh status="missing" (score = 0) hoặc status="partial" với số điểm thấp tương ứng. KHÔNG chấm nới tay khi thiếu tiêu chí.
+- Đối chiếu mức điểm tổng với Hướng dẫn chấm 5 mức ở trên để đảm bảo điểm Mục c phản ánh đúng chất lượng bài làm thực tế.
+
 Trả về JSON đúng cấu trúc:
 {
-  "content": 8.2,
-  "emotion": 8.5,
-  "argumentDepth": "Đánh giá độ sâu lý lẽ và bằng chứng",
-  "emotionalNuance": "Đánh giá giọng văn, sắc thái biểu cảm",
+  "content": 8.0,
+  "emotion": 8.0,
+  "c_subItems": [
+${expectedSubItemsJson}
+  ],
+  "c_comment": "Nhận xét tổng hợp Mục c (Nội dung — 8,0 điểm), chỉ rõ ý đã làm tốt và ý còn thiếu",
+  "e_score": 0.25,
+  "e_comment": "Nhận xét cụ thể Mục e (Sáng tạo — 0,5 điểm: quan điểm rõ ràng, chiều sâu tư duy, liên hệ bản thân, giải pháp thiết thực/sáng tạo)",
+  "argumentDepth": "Đánh giá độ sâu lí lẽ và bằng chứng thực tế",
+  "emotionalNuance": "Đánh giá giọng văn, sắc thái biểu cảm và dấu ấn cá nhân",
   "literaryDevicesDetected": ["Biện pháp tu từ 1 kèm dẫn chứng ngắn", "Biện pháp 2"],
   "feedback": "Nhận xét tổng hợp tầng nội dung & nghệ thuật",
   "strengths": ["Điểm sáng 1", "Điểm sáng 2"],
   "improvements": [
     {
       "paragraphTag": "Đoạn 2",
-      "issue": "Hạn chế cần khắc phục",
+      "issue": "Hạn chế hoặc yêu cầu còn thiếu trong biểu điểm",
       "guidance": "Hướng tự cải thiện"
     }
   ],
@@ -467,6 +568,7 @@ Trả về JSON đúng cấu trúc:
       steps[2].status = 'completed';
       steps[2].modelUsed = res3.modelUsed;
       emit();
+      await sleepMs(350);
     } catch (err) {
       markFailure(2, extractRawError(err));
       throw err;
@@ -477,11 +579,135 @@ Trả về JSON đúng cấu trúc:
   const step2Data = checkpoint.step2Data;
   const step3Data = checkpoint.step3Data;
 
-  // STEP 4: Socratic Suggestions, GDPT 2018 Alignment & Markdown Synthesis
+  // Deterministic exact calculation of Writing Rubric (a + b + c + d + e = 10.0, quarter-point step)
+  const aScore = clampQuarter(step2Data.a_score, 0.5, 0.5);
+  const bScore = clampQuarter(step2Data.b_score, 0.5, 0.5);
+  const dScore = clampQuarter(step1Data.d_score, 0.5, 0.25);
+  const eScore = clampQuarter(step3Data.e_score, 0.5, 0.25);
+
+  const rawSubMap = new Map<string, Step3SubItemOutput>();
+  if (Array.isArray(step3Data.c_subItems)) {
+    for (const item of step3Data.c_subItems) {
+      if (item && typeof item.id === 'string') {
+        rawSubMap.set(item.id, item);
+      }
+    }
+  }
+
+  const normalizedSubItems: WritingRubricSubItem[] = rubricSpec.c_subItems.map((tpl, idx) => {
+    const found = rawSubMap.get(tpl.id) || step3Data.c_subItems?.[idx];
+    const subScore = clampQuarter(
+      found?.score,
+      tpl.maxScore,
+      clampQuarter(tpl.maxScore * 0.6, tpl.maxScore, 0.5)
+    );
+    const ratio = tpl.maxScore > 0 ? subScore / tpl.maxScore : 0;
+    const status: 'achieved' | 'partial' | 'missing' =
+      found?.status === 'achieved' || found?.status === 'partial' || found?.status === 'missing'
+        ? subScore === 0
+          ? 'missing'
+          : found.status
+        : subScore === 0
+          ? 'missing'
+          : ratio >= 0.75
+            ? 'achieved'
+            : 'partial';
+
+    return {
+      id: tpl.id,
+      label: tpl.label,
+      requirement: tpl.requirement,
+      maxScore: tpl.maxScore,
+      score: subScore,
+      status,
+      detail:
+        found?.detail ||
+        (status === 'missing'
+          ? 'Bài viết chưa thể hiện rõ yêu cầu này.'
+          : 'Đã bước đầu triển khai theo yêu cầu của biểu điểm.'),
+    };
+  });
+
+  const cScore = clampQuarter(
+    normalizedSubItems.reduce((sum, item) => sum + item.score, 0),
+    8.0,
+    5.0
+  );
+  const totalRubricScore = clampQuarter(aScore + bScore + cScore + dScore + eScore, 10.0, 7.0);
+  const scoringBand = resolveScoringBand10(totalRubricScore, params.genre);
+
+  const writingRubric: WritingRubricAssessment = {
+    scaleMax: 10,
+    genreRubricName: rubricSpec.genreName,
+    criteria: {
+      a_structure: {
+        code: 'a',
+        title: 'Đảm bảo cấu trúc bài văn (Mở bài, Thân bài, Kết bài)',
+        requirement: rubricSpec.a_requirement,
+        maxScore: 0.5,
+        score: aScore,
+        comment:
+          step2Data.a_comment ||
+          `Mở bài: ${step2Data.openingStatus} | Kết bài: ${step2Data.conclusionStatus}`,
+      },
+      b_topicIdentification: {
+        code: 'b',
+        title: 'Xác định đúng yêu cầu của đề',
+        requirement: rubricSpec.b_requirement,
+        maxScore: 0.5,
+        score: bScore,
+        comment: step2Data.b_comment || 'Đã xác định được vấn đề nghị luận của đề bài.',
+      },
+      c_content: {
+        code: 'c',
+        title: 'Nội dung',
+        requirement: rubricSpec.c_introNote,
+        maxScore: 8.0,
+        score: cScore,
+        comment: step3Data.c_comment || step3Data.feedback || step3Data.argumentDepth,
+        subItems: normalizedSubItems,
+      },
+      d_spellingGrammar: {
+        code: 'd',
+        title: 'Chính tả, ngữ pháp',
+        requirement: rubricSpec.d_requirement,
+        maxScore: 0.5,
+        score: dScore,
+        comment: step1Data.d_comment || step1Data.summary,
+      },
+      e_creativity: {
+        code: 'e',
+        title: 'Sáng tạo',
+        requirement: rubricSpec.e_requirement,
+        maxScore: 0.5,
+        score: eScore,
+        comment: step3Data.e_comment || step3Data.emotionalNuance,
+      },
+    },
+    totalScore: totalRubricScore,
+    scoringBand,
+  };
+
+  // STEP 4: Socratic Suggestions, GDPT 2018 Alignment & Official Rubric Markdown Synthesis
   steps[3].status = 'running';
   steps[3].errorMessage = undefined;
   emit();
   let step4Data: Step4Output;
+
+  const rubricSummaryForStep4 = `KẾT QUẢ BIỂU ĐIỂM PHẦN VIẾT ĐÃ TÍNH CHÍNH XÁC (THANG ĐIỂM 10,0):
+- a. Đảm bảo cấu trúc bài văn: ${formatViScore(aScore)} / 0,5 điểm — ${writingRubric.criteria.a_structure.comment}
+- b. Xác định đúng yêu cầu của đề: ${formatViScore(bScore)} / 0,5 điểm — ${writingRubric.criteria.b_topicIdentification.comment}
+- c. Nội dung: ${formatViScore(cScore)} / 8,0 điểm
+${normalizedSubItems
+  .map(
+    (s) =>
+      `  * ${s.label}: ${formatViScore(s.score)} / ${formatViScore(s.maxScore)} điểm [${s.status}] — ${s.detail}`
+  )
+  .join('\n')}
+- d. Chính tả, ngữ pháp: ${formatViScore(dScore)} / 0,5 điểm — ${writingRubric.criteria.d_spellingGrammar.comment}
+- e. Sáng tạo: ${formatViScore(eScore)} / 0,5 điểm — ${writingRubric.criteria.e_creativity.comment}
+=> TỔNG ĐIỂM CHÍNH THỨC: ${formatViScore(totalRubricScore)} / 10,0 điểm
+=> MỨC XẾP LOẠI THEO HƯỚNG DẪN CHẤM: ${scoringBand.rangeLabel} (${scoringBand.levelLabel})`;
 
   try {
     const res4 = await generateWithFallback({
@@ -494,27 +720,30 @@ Trả về JSON đúng cấu trúc:
         {
           text: `${sharedContext}
 
-Dữ liệu đã phân tích từ 3 tầng trước:
-- Tầng 1 (Kỹ thuật): Chính tả ${step1Data.spelling}/10, Ngữ pháp ${step1Data.grammar}/10. ${step1Data.summary}
-- Tầng 2 (Cấu trúc): Bố cục ${step2Data.structure}/10. ${step2Data.coherenceFeedback}
-- Tầng 3 (Nội dung & Cảm xúc): Nội dung ${step3Data.content}/10, Cảm xúc ${step3Data.emotion}/10, Độ nguyên bản ${step3Data.plagiarismCheck?.originalityScore ?? 90}%.
+${rubricSummaryForStep4}
 
-Hãy thực hiện Tầng 4: Đặt 3 câu hỏi gợi mở Socratic (không viết hộ bài), chấm điểm tổng dự đoán, đề xuất XP/huy hiệu và viết báo cáo Markdown hoàn chỉnh của ứng dụng "Ươm mầm văn hay cùng cô Thẩm".
+Dữ liệu bổ trợ:
+- Độ nguyên bản: ${step3Data.plagiarismCheck?.originalityScore ?? 90}%.
+
+Hãy thực hiện Tầng 4:
+1. Đặt 3 câu hỏi gợi mở Socratic (KHÔNG viết hộ bài), tập trung trực tiếp vào các tiểu mục còn thiếu hoặc điểm thấp trong Mục c (ví dụ: bổ sung lí lẽ/bằng chứng, nêu ý kiến trái chiều & phản bác, hoặc giải pháp khả thi).
+2. Viết lời khuyên sư phạm cụ thể để nâng bậc điểm lên mức cao hơn trong Hướng dẫn chấm.
+3. Viết trường "markdownReport" theo ĐÚNG cấu trúc Phiếu chấm điểm môn Ngữ văn phần Viết (gồm: Bảng điểm chi tiết 5 mục a–b–c–d–e khớp chính xác con số tổng ${formatViScore(totalRubricScore)}/10,0 điểm, Mức xếp loại theo Hướng dẫn chấm, Nhận xét từng mục, Điểm sáng, Hạn chế và Câu hỏi Socratic).
+
 Trả về JSON đúng cấu trúc:
 {
-  "gdpt2018Alignment": "Đối chiếu yêu cầu cần đạt GDPT 2018 lớp ${params.gradeLevel}",
-  "predictedScore": 8.4,
+  "gdpt2018Alignment": "Đối chiếu yêu cầu cần đạt GDPT 2018 lớp ${params.gradeLevel} cho kiểu bài ${params.genre}",
   "socraticSuggestions": [
     {
       "paragraphTag": "Đoạn thân bài",
       "question": "Câu hỏi gợi mở Socratic giúp học sinh tự đào sâu ý",
-      "purpose": "Mục tiêu bồi đắp kỹ năng"
+      "purpose": "Mục tiêu bồi đắp kỹ năng theo biểu điểm"
     }
   ],
-  "conclusionAdvice": "Lời kết và định hướng nâng điểm cụ thể",
+  "conclusionAdvice": "Lời kết và định hướng nâng điểm cụ thể theo từng tiêu chí a–e",
   "xpEarned": 140,
   "suggestedBadge": "Cây bút chính trực",
-  "markdownReport": "### Báo cáo phân tích 4 tầng — Ươm mầm văn hay cùng cô Thẩm\\n..."
+  "markdownReport": "### Phiếu chấm bài môn Ngữ văn — Phần Viết (Thang điểm 10,0)\\n..."
 }`,
         },
       ],
@@ -535,14 +764,11 @@ Trả về JSON đúng cấu trúc:
     return Math.min(10, Math.max(0, Number(n.toFixed(1))));
   };
 
-  const spelling = clamp10(step1Data.spelling, 8.5);
-  const grammar = clamp10(step1Data.grammar, 8.2);
-  const structure = clamp10(step2Data.structure, 8.0);
-  const content = clamp10(step3Data.content, 8.0);
-  const emotion = clamp10(step3Data.emotion, 8.0);
-  const avgFallback = Number(
-    ((spelling + grammar + structure * 1.5 + content * 2 + emotion * 1.5) / 7).toFixed(1)
-  );
+  const spelling = clamp10(step1Data.spelling, (dScore / 0.5) * 10);
+  const grammar = clamp10(step1Data.grammar, (dScore / 0.5) * 10);
+  const structure = clamp10(step2Data.structure, ((aScore + bScore) / 1.0) * 10);
+  const content = clamp10(step3Data.content, (cScore / 8.0) * 10);
+  const emotion = clamp10(step3Data.emotion, (eScore / 0.5) * 10);
 
   return {
     generalInfo: {
@@ -559,8 +785,9 @@ Trả về JSON đúng cấu trúc:
       structure,
       content,
       emotion,
-      predictedScore: clamp10(step4Data.predictedScore, avgFallback),
+      predictedScore: totalRubricScore,
     },
+    writingRubric,
     layers: {
       technical: {
         summary: step1Data.summary || 'Đã hoàn tất rà soát chính tả và ngữ pháp.',
@@ -603,12 +830,12 @@ Trả về JSON đúng cấu trúc:
     },
     conclusionAdvice:
       step4Data.conclusionAdvice ||
-      'Em hãy tiếp tục rèn luyện lập luận và bổ sung dẫn chứng cụ thể để nâng cao điểm số.',
+      'Em hãy tiếp tục rèn luyện lập luận, phản bác ý kiến trái chiều và bổ sung dẫn chứng cụ thể để nâng cao điểm số.',
     xpEarned: Number(step4Data.xpEarned) || 120,
     suggestedBadge: step4Data.suggestedBadge || 'Nhà phê bình nhí',
     markdownReport:
       step4Data.markdownReport ||
-      `### Báo cáo phân tích 4 tầng — Ươm mầm văn hay cùng cô Thẩm\n- **Đề bài:** ${params.title}\n- **Dự đoán điểm:** ${clamp10(step4Data.predictedScore, avgFallback)}/10\n- **Lời khuyên:** ${step4Data.conclusionAdvice || ''}`,
+      `### Phiếu chấm bài môn Ngữ văn — Phần Viết (Thang điểm 10,0)\n- **Đề bài:** ${params.title}\n- **Tổng điểm:** **${formatViScore(totalRubricScore)} / 10,0** (${scoringBand.rangeLabel} — ${scoringBand.levelLabel})\n- **a. Cấu trúc:** ${formatViScore(aScore)}/0,5\n- **b. Xác định đúng đề:** ${formatViScore(bScore)}/0,5\n- **c. Nội dung:** ${formatViScore(cScore)}/8,0\n- **d. Chính tả, ngữ pháp:** ${formatViScore(dScore)}/0,5\n- **e. Sáng tạo:** ${formatViScore(eScore)}/0,5\n- **Lời khuyên:** ${step4Data.conclusionAdvice || ''}`,
     modelUsed: lastModelUsed,
   };
 }
