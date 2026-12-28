@@ -3,10 +3,14 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   AlertTriangle,
+  Award,
   BookMarked,
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ClipboardCheck,
   CloudUpload,
   Copy,
   Download,
@@ -24,6 +28,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import { GENRES_BY_GRADE, SAMPLE_ESSAYS } from '../data/lavieData';
+import {
+  ensureWritingRubric,
+  formatViScore,
+  getWritingRubricSpec,
+} from '../data/writingRubrics';
 import type { StudentDraft } from '../hooks/useLavieStore';
 import {
   createInitialGradingSteps,
@@ -59,7 +68,7 @@ interface FourLayerGraderProps {
   onAskTutorAboutResult: (prompt: string) => void;
 }
 
-type LayerTab = 'technical' | 'structure' | 'content' | 'socratic' | 'markdown';
+type LayerTab = 'rubric' | 'technical' | 'structure' | 'content' | 'socratic' | 'markdown';
 
 function countWords(text: string): number {
   const cleaned = text.trim();
@@ -104,7 +113,8 @@ export default function FourLayerGrader({
   const [activeSubmission, setActiveSubmission] = useState<GradedSubmission | null>(
     recentSubmissions[0] || null
   );
-  const [activeLayer, setActiveLayer] = useState<LayerTab>('technical');
+  const [activeLayer, setActiveLayer] = useState<LayerTab>('rubric');
+  const [showAllBands, setShowAllBands] = useState(false);
   const [copiedMd, setCopiedMd] = useState(false);
 
   // OCR & DOCX Upload states
@@ -255,7 +265,7 @@ export default function FourLayerGrader({
 
       setCheckpoint(null);
       setResult(graded);
-      setActiveLayer('technical');
+      setActiveLayer('rubric');
 
       const newSubmission: GradedSubmission = {
         id: `sub-${Date.now()}`,
@@ -330,6 +340,15 @@ export default function FourLayerGrader({
       // Ignore clipboard failure
     }
   };
+
+  const activeWritingRubric = useMemo(() => {
+    if (!result) return null;
+    return ensureWritingRubric(result, activeSubmission?.genre || genre);
+  }, [result, activeSubmission?.genre, genre]);
+
+  const activeRubricSpec = useMemo(() => {
+    return getWritingRubricSpec(activeSubmission?.genre || result?.generalInfo.genre || genre);
+  }, [activeSubmission?.genre, result?.generalInfo.genre, genre]);
 
   const integrityDisplay = useMemo(() => {
     if (!result) return null;
@@ -779,11 +798,16 @@ export default function FourLayerGrader({
                 </div>
 
                 <div className="text-right shrink-0">
-                  <p className="text-xs text-slate-500">Dự đoán Rubric</p>
+                  <p className="text-xs text-slate-500">Tổng điểm Phần Viết (a–e)</p>
                   <p className="text-3xl font-semibold text-[#1D4ED8] font-mono tabular-nums">
-                    {result.scores.predictedScore.toFixed(1)}
+                    {formatViScore(activeWritingRubric?.totalScore ?? result.scores.predictedScore)}
                     <span className="text-base text-slate-400 font-normal">/10</span>
                   </p>
+                  {activeWritingRubric && (
+                    <p className="text-[11px] font-medium text-emerald-700 mt-0.5">
+                      {activeWritingRubric.scoringBand.levelLabel}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -823,42 +847,69 @@ export default function FourLayerGrader({
                 )}
               </div>
 
-              {/* Rubric Quick Checklist (Clean Tabular Strip, Zero Pills) */}
-              <div className="grid grid-cols-3 sm:grid-cols-6 gap-4 pb-5 border-b border-slate-200">
-                {[
-                  { label: 'Chính tả', val: result.scores.spelling },
-                  { label: 'Ngữ pháp', val: result.scores.grammar },
-                  { label: 'Bố cục', val: result.scores.structure },
-                  { label: 'Nội dung', val: result.scores.content },
-                  { label: 'Cảm xúc', val: result.scores.emotion },
-                ].map((metric) => (
-                  <div key={metric.label}>
-                    <p className="text-xs text-slate-500">{metric.label}</p>
+              {/* Official Writing Rubric Quick Strip (a–e on 10-point scale + Originality) */}
+              {activeWritingRubric && (
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-4 pb-5 border-b border-slate-200">
+                  {[
+                    {
+                      label: 'a. Cấu trúc',
+                      val: activeWritingRubric.criteria.a_structure.score,
+                      max: activeWritingRubric.criteria.a_structure.maxScore,
+                    },
+                    {
+                      label: 'b. Đúng đề',
+                      val: activeWritingRubric.criteria.b_topicIdentification.score,
+                      max: activeWritingRubric.criteria.b_topicIdentification.maxScore,
+                    },
+                    {
+                      label: 'c. Nội dung',
+                      val: activeWritingRubric.criteria.c_content.score,
+                      max: activeWritingRubric.criteria.c_content.maxScore,
+                    },
+                    {
+                      label: 'd. Chính tả',
+                      val: activeWritingRubric.criteria.d_spellingGrammar.score,
+                      max: activeWritingRubric.criteria.d_spellingGrammar.maxScore,
+                    },
+                    {
+                      label: 'e. Sáng tạo',
+                      val: activeWritingRubric.criteria.e_creativity.score,
+                      max: activeWritingRubric.criteria.e_creativity.maxScore,
+                    },
+                  ].map((metric) => (
+                    <div key={metric.label}>
+                      <p className="text-xs text-slate-500">{metric.label}</p>
+                      <p className="mt-0.5 text-lg font-semibold text-slate-900 font-mono tabular-nums">
+                        {formatViScore(metric.val)}
+                        <span className="text-xs text-slate-400 font-normal">
+                          /{formatViScore(metric.max)}
+                        </span>
+                      </p>
+                    </div>
+                  ))}
+
+                  <div>
+                    <p className="text-xs text-slate-500">Nguyên bản</p>
                     <p className="mt-0.5 text-lg font-semibold text-slate-900 font-mono tabular-nums">
-                      {metric.val.toFixed(1)}
-                      <span className="text-xs text-slate-400 font-normal">/10</span>
+                      {result.plagiarismCheck.originalityScore}%
                     </p>
+                    {integrityDisplay && (
+                      <p
+                        className={`mt-0.5 text-[11px] font-medium flex items-center gap-1 ${integrityDisplay.textClass}`}
+                      >
+                        <integrityDisplay.icon className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{integrityDisplay.label}</span>
+                      </p>
+                    )}
                   </div>
-                ))}
-
-                <div>
-                  <p className="text-xs text-slate-500">Nguyên bản</p>
-                  <p className="mt-0.5 text-lg font-semibold text-slate-900 font-mono tabular-nums">
-                    {result.plagiarismCheck.originalityScore}%
-                  </p>
-                  {integrityDisplay && (
-                    <p className={`mt-0.5 text-[11px] font-medium flex items-center gap-1 ${integrityDisplay.textClass}`}>
-                      <integrityDisplay.icon className="w-3 h-3 shrink-0" />
-                      <span className="truncate">{integrityDisplay.label}</span>
-                    </p>
-                  )}
                 </div>
-              </div>
+              )}
 
-              {/* 4-Layer Segmented Controls */}
+              {/* 4-Layer + Official Rubric Segmented Controls */}
               <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
                 {(
                   [
+                    { id: 'rubric', label: 'Biểu điểm (a–e)' },
                     { id: 'technical', label: '1. Kỹ thuật' },
                     { id: 'structure', label: '2. Cấu trúc' },
                     { id: 'content', label: '3. Nội dung & Sắc thái' },
@@ -880,6 +931,191 @@ export default function FourLayerGrader({
                   </button>
                 ))}
               </div>
+
+              {/* Official Literature Writing Rubric Table (a–e · 10-point scale) */}
+              {activeLayer === 'rubric' && activeWritingRubric && (
+                <div className="space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <ClipboardCheck className="w-4 h-4 text-[#1D4ED8] shrink-0" />
+                      <p className="text-xs font-semibold text-slate-900">
+                        Bảng chấm điểm chuẩn Ngữ văn — Phần Viết (Thang điểm 10,0 · Bước 0,25)
+                      </p>
+                    </div>
+                    <span className="text-[11px] text-slate-500">
+                      {activeWritingRubric.genreRubricName}
+                    </span>
+                  </div>
+
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                          <th className="py-2.5 px-3 font-semibold w-12">Mục</th>
+                          <th className="py-2.5 px-3 font-semibold">Yêu cầu &amp; Nhận xét chấm bài</th>
+                          <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap w-24">
+                            Điểm đạt
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {(
+                          [
+                            activeWritingRubric.criteria.a_structure,
+                            activeWritingRubric.criteria.b_topicIdentification,
+                            activeWritingRubric.criteria.c_content,
+                            activeWritingRubric.criteria.d_spellingGrammar,
+                            activeWritingRubric.criteria.e_creativity,
+                          ] as const
+                        ).map((crit) => (
+                          <tr key={crit.code} className="align-top bg-white">
+                            <td className="py-3 px-3 font-bold text-[#1D4ED8] uppercase">
+                              {crit.code}.
+                            </td>
+                            <td className="py-3 px-3 space-y-2">
+                              <div>
+                                <p className="font-semibold text-slate-900">{crit.title}</p>
+                                <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                                  {crit.requirement}
+                                </p>
+                              </div>
+
+                              {crit.subItems && crit.subItems.length > 0 && (
+                                <div className="space-y-2 pt-1">
+                                  {crit.subItems.map((sub) => {
+                                    const badgeClass =
+                                      sub.status === 'achieved'
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        : sub.status === 'partial'
+                                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                          : 'bg-red-50 text-red-700 border-red-200';
+                                    const statusText =
+                                      sub.status === 'achieved'
+                                        ? 'Đạt tốt'
+                                        : sub.status === 'partial'
+                                          ? 'Chưa sâu'
+                                          : 'Còn thiếu';
+                                    return (
+                                      <div
+                                        key={sub.id}
+                                        className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1"
+                                      >
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <span className="font-semibold text-slate-800">
+                                            • {sub.label}
+                                          </span>
+                                          <div className="flex items-center gap-2">
+                                            <span
+                                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${badgeClass}`}
+                                            >
+                                              {statusText}
+                                            </span>
+                                            <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                                              {formatViScore(sub.score)} / {formatViScore(sub.maxScore)}đ
+                                            </span>
+                                          </div>
+                                        </div>
+                                        <p className="text-[11px] text-slate-700 leading-relaxed">
+                                          {sub.detail}
+                                        </p>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                              <p className="text-xs text-slate-700 leading-relaxed bg-blue-50/40 border-l-2 border-[#1D4ED8] pl-2.5 py-1">
+                                <strong className="text-slate-900">Nhận xét:</strong> {crit.comment}
+                              </p>
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                              <span className="text-sm font-bold text-slate-900">
+                                {formatViScore(crit.score)}
+                              </span>
+                              <span className="text-[11px] text-slate-400">
+                                {' '}
+                                / {formatViScore(crit.maxScore)}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+
+                        <tr className="bg-blue-50/60 font-semibold">
+                          <td colSpan={2} className="py-3 px-3 text-slate-900">
+                            TỔNG ĐIỂM PHẦN VIẾT (a + b + c + d + e)
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono tabular-nums text-base font-bold text-[#1D4ED8] whitespace-nowrap">
+                            {formatViScore(activeWritingRubric.totalScore)} / 10,0
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Scoring Band Card + Collapsible 5-Band Guide */}
+                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex items-start gap-2.5">
+                        <Award className="w-4 h-4 text-[#1D4ED8] shrink-0 mt-0.5" />
+                        <div className="space-y-1">
+                          <p className="text-xs font-semibold text-slate-900">
+                            Xếp mức theo Hướng dẫn chấm:{' '}
+                            <span className="text-[#1D4ED8]">
+                              {activeWritingRubric.scoringBand.rangeLabel} —{' '}
+                              {activeWritingRubric.scoringBand.levelLabel}
+                            </span>
+                          </p>
+                          <p className="text-xs text-slate-700 leading-relaxed">
+                            {activeWritingRubric.scoringBand.description}
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowAllBands((prev) => !prev)}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1D4ED8] hover:underline shrink-0"
+                      >
+                        {showAllBands ? (
+                          <>
+                            Thu gọn 5 mức
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          </>
+                        ) : (
+                          <>
+                            Xem đủ 5 mức Hướng dẫn chấm
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {showAllBands && (
+                      <div className="pt-3 border-t border-slate-200 space-y-2">
+                        {activeRubricSpec.scoringBands.map((band) => {
+                          const isCurrent = band.id === activeWritingRubric.scoringBand.id;
+                          return (
+                            <div
+                              key={band.id}
+                              className={`p-3 rounded-lg border text-xs leading-relaxed ${
+                                isCurrent
+                                  ? 'bg-blue-50 border-[#1D4ED8] text-slate-900'
+                                  : 'bg-white border-slate-200 text-slate-600'
+                              }`}
+                            >
+                              <p className="font-semibold text-slate-900">
+                                {band.rangeLabel} · {band.levelLabel}
+                                {isCurrent ? ' (Mức bài làm đạt được)' : ''}
+                              </p>
+                              <p className="mt-1">{band.description}</p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Layer 1: Technical & Han-Viet */}
               {activeLayer === 'technical' && (
