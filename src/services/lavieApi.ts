@@ -19,8 +19,7 @@ import type {
   WritingRubricSubItem,
 } from '../types/lavie';
 import {
-  buildModelFallbackChain,
-  getStoredApiKey,
+  clearLegacyApiKey,
   getStoredModel,
 } from './geminiConfig';
 
@@ -32,24 +31,9 @@ Bạn là trợ lý học tập AI của ứng dụng **Ươm mầm văn hay cù
 - Với Phụ huynh: Cầu nối thông tin thấu hiểu, tư vấn cách đồng hành đọc sách và phát triển tư duy ngôn ngữ tại nhà.
 - Ngôn ngữ: Tiếng Việt chuẩn xác, sư phạm, giàu hình ảnh văn học, luôn đối chiếu yêu cầu cần đạt của Chương trình GDPT 2018.`;
 
-const GEMINI_REST_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-
 type GeminiContentPart =
   | { text: string }
   | { inlineData: { mimeType: string; data: string } };
-
-interface GeminiRestResponse {
-  candidates?: Array<{
-    content?: {
-      parts?: Array<{ text?: string }>;
-    };
-  }>;
-  error?: {
-    code?: number;
-    status?: string;
-    message?: string;
-  };
-}
 
 function extractRawError(err: unknown): string {
   if (err instanceof Error) return err.message;
@@ -92,10 +76,9 @@ function safeParseJson<T>(rawText: string | undefined): T {
 }
 
 /**
- * Calls Gemini seamlessly:
- * - If user entered a personal backup API Key in Settings (localStorage), calls Gemini REST directly with automatic model fallback.
- * - Otherwise (default — NO API key required from users!), calls the app's built-in /api/gemini proxy
- *   (Vercel Serverless Function / Express server) using the owner's GEMINI_API_KEY env var.
+ * Calls the app's built-in /api/gemini proxy (Vercel Serverless Function / Express server)
+ * using the server-side GEMINI_API_KEY so users never need to enter any API key.
+ * Automatically retries once on transient gateway/rate-limit errors (429/502/503/504).
  */
 async function generateWithFallback(params: {
   parts: GeminiContentPart[];
@@ -103,117 +86,66 @@ async function generateWithFallback(params: {
   systemInstruction?: string;
   onModelAttempt?: (model: string, attemptIndex: number) => void;
 }): Promise<{ text: string; modelUsed: string }> {
-  const personalApiKey = getStoredApiKey();
+  clearLegacyApiKey();
   const preferredModel = getStoredModel();
+  let lastError = 'Không thể kết nối máy chủ AI. Vui lòng thử lại sau ít giây.';
 
-  if (!personalApiKey) {
-    params.onModelAttempt?.(preferredModel, 0);
-    const response = await fetch('/api/gemini', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        parts: params.parts,
-        expectJson: Boolean(params.expectJson),
-        systemInstruction: params.systemInstruction ?? APP_SYSTEM_INSTRUCTION,
-        preferredModel,
-      }),
-    });
-
-    const contentType = response.headers.get('content-type') || '';
-    const data = contentType.includes('application/json')
-      ? ((await response.json().catch(() => ({}))) as {
-          text?: string;
-          modelUsed?: string;
-          error?: string;
-        })
-      : {};
-
-    if (!response.ok || !data.text) {
-      throw new Error(
-        data.error ||
-          `Không thể kết nối máy chủ AI (mã ${response.status}). Hãy đảm bảo đã cấu hình biến GEMINI_API_KEY trên Vercel hoặc nhập khóa dự phòng tại nút "Cài đặt AI".`
-      );
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (attempt > 0) {
+      await sleepMs(1600);
     }
 
-    return {
-      text: data.text.trim(),
-      modelUsed: data.modelUsed || preferredModel,
-    };
-  }
+    params.onModelAttempt?.(preferredModel, attempt);
 
-  const chain = buildModelFallbackChain(preferredModel);
-  let lastRawError = 'Không nhận được phản hồi từ Gemini API.';
-  let sawTransient = false;
+    try {
+      const response = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          parts: params.parts,
+          expectJson: Boolean(params.expectJson),
+          systemInstruction: params.systemInstruction ?? APP_SYSTEM_INSTRUCTION,
+          preferredModel,
+        }),
+      });
 
-  for (let pass = 0; pass < 2; pass += 1) {
-    if (pass > 0) {
-      if (!sawTransient) break;
-      await sleepMs(1800);
-    }
+      const contentType = response.headers.get('content-type') || '';
+      const data = contentType.includes('application/json')
+        ? ((await response.json().catch(() => ({}))) as {
+            text?: string;
+            modelUsed?: string;
+            error?: string;
+          })
+        : {};
 
-    for (let i = 0; i < chain.length; i += 1) {
-      const model = chain[i];
-      params.onModelAttempt?.(model, i);
+      if (!response.ok || !data.text) {
+        const errMsg =
+          data.error ||
+          (response.status === 404
+            ? 'Không tìm thấy endpoint máy chủ AI (/api/gemini). Vui lòng đảm bảo thư mục api/gemini.ts đã được triển khai trên Vercel.'
+            : `Không thể kết nối máy chủ AI (mã ${response.status}). Vui lòng thử lại sau ít giây.`);
 
-      try {
-        const endpoint = `${GEMINI_REST_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(personalApiKey)}`;
-        const body: Record<string, unknown> = {
-          systemInstruction: {
-            parts: [{ text: params.systemInstruction ?? APP_SYSTEM_INSTRUCTION }],
-          },
-          contents: [
-            {
-              role: 'user',
-              parts: params.parts,
-            },
-          ],
-        };
-
-        if (params.expectJson) {
-          body.generationConfig = {
-            responseMimeType: 'application/json',
-          };
+        lastError = errMsg;
+        if (isTransientError(response.status, errMsg) && attempt === 0) {
+          continue;
         }
-
-        const response = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        });
-
-        const payload = (await response.json().catch(() => null)) as GeminiRestResponse | null;
-
-        if (!response.ok) {
-          const errCode = payload?.error?.code ?? response.status;
-          const errStatus = payload?.error?.status || response.statusText || 'API_ERROR';
-          const errMessage = payload?.error?.message || `HTTP ${response.status}`;
-          if (isTransientError(errCode, `${errStatus} ${errMessage}`)) {
-            sawTransient = true;
-          }
-          throw new Error(`[${model}] ${errCode} ${errStatus}: ${errMessage}`);
-        }
-
-        const text = payload?.candidates?.[0]?.content?.parts
-          ?.map((p) => p.text || '')
-          .join('')
-          .trim();
-
-        if (!text) {
-          throw new Error(`[${model}] trả về phản hồi rỗng.`);
-        }
-
-        return { text, modelUsed: model };
-      } catch (err) {
-        const msg = extractRawError(err);
-        if (isTransientError(undefined, msg)) {
-          sawTransient = true;
-        }
-        lastRawError = msg;
+        throw new Error(errMsg);
       }
+
+      return {
+        text: data.text.trim(),
+        modelUsed: data.modelUsed || preferredModel,
+      };
+    } catch (err) {
+      lastError = extractRawError(err);
+      if (isTransientError(undefined, lastError) && attempt === 0) {
+        continue;
+      }
+      throw new Error(lastError);
     }
   }
 
-  throw new Error(lastRawError);
+  throw new Error(lastError);
 }
 
 export function createInitialGradingSteps(): GradingPipelineStep[] {
