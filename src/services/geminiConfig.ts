@@ -1,7 +1,7 @@
 import type { GeminiModelId, ModelCardOption } from '../types/lavie';
 
-export const API_KEY_STORAGE_KEY = 'cotham_gemini_api_key_v1';
 export const MODEL_STORAGE_KEY = 'cotham_gemini_model_v1';
+const LEGACY_API_KEY_STORAGE_KEY = 'cotham_gemini_api_key_v1';
 
 export const GEMINI_MODEL_CARDS: ModelCardOption[] = [
   {
@@ -38,22 +38,9 @@ export const FALLBACK_MODEL_ORDER: GeminiModelId[] = [
   'gemini-3-pro-preview',
 ];
 
-export function getStoredApiKey(): string {
+export function clearLegacyApiKey(): void {
   try {
-    return (window.localStorage.getItem(API_KEY_STORAGE_KEY) || '').trim();
-  } catch {
-    return '';
-  }
-}
-
-export function setStoredApiKey(key: string): void {
-  try {
-    const trimmed = key.trim();
-    if (!trimmed) {
-      window.localStorage.removeItem(API_KEY_STORAGE_KEY);
-    } else {
-      window.localStorage.setItem(API_KEY_STORAGE_KEY, trimmed);
-    }
+    window.localStorage.removeItem(LEGACY_API_KEY_STORAGE_KEY);
   } catch {
     // Ignore storage errors
   }
