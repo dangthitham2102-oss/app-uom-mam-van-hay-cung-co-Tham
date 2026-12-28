@@ -17,9 +17,28 @@ const __dirname = path.dirname(__filename);
 const PORT = 3000;
 const FALLBACK_MODELS = [
   'gemini-3-flash-preview',
+  'gemini-3.5-flash-lite',
   'gemini-3-pro-preview',
-  'gemini-2.5-flash',
 ] as const;
+
+function isTransientGeminiError(code?: number, message = ''): boolean {
+  const upper = message.toUpperCase();
+  return (
+    code === 429 ||
+    code === 500 ||
+    code === 502 ||
+    code === 503 ||
+    code === 504 ||
+    upper.includes('RESOURCE_EXHAUSTED') ||
+    upper.includes('UNAVAILABLE') ||
+    upper.includes('OVERLOADED') ||
+    upper.includes('RATE_LIMIT')
+  );
+}
+
+function delayMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
@@ -163,49 +182,63 @@ async function startServer() {
       : [...FALLBACK_MODELS];
 
     let lastRawError = 'Không nhận được phản hồi từ Gemini API.';
+    let sawTransient = false;
 
-    for (const model of chain) {
-      try {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const body: Record<string, unknown> = {
-          contents: [{ role: 'user', parts }],
-        };
-        if (typeof systemInstruction === 'string' && systemInstruction.trim()) {
-          body.systemInstruction = { parts: [{ text: systemInstruction }] };
+    for (let pass = 0; pass < 2; pass += 1) {
+      if (pass > 0) {
+        if (!sawTransient) break;
+        await delayMs(1800);
+      }
+
+      for (const model of chain) {
+        try {
+          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+          const body: Record<string, unknown> = {
+            contents: [{ role: 'user', parts }],
+          };
+          if (typeof systemInstruction === 'string' && systemInstruction.trim()) {
+            body.systemInstruction = { parts: [{ text: systemInstruction }] };
+          }
+          if (expectJson) {
+            body.generationConfig = { responseMimeType: 'application/json' };
+          }
+
+          const upstream = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+
+          const payload = (await upstream.json().catch(() => null)) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+            error?: { code?: number; status?: string; message?: string };
+          } | null;
+
+          if (!upstream.ok) {
+            const errCode = payload?.error?.code ?? upstream.status;
+            const errStatus = payload?.error?.status || upstream.statusText || 'API_ERROR';
+            const errMessage = payload?.error?.message || `HTTP ${upstream.status}`;
+            if (isTransientGeminiError(errCode, `${errStatus} ${errMessage}`)) {
+              sawTransient = true;
+            }
+            throw new Error(`[${model}] ${errCode} ${errStatus}: ${errMessage}`);
+          }
+
+          const text = payload?.candidates?.[0]?.content?.parts
+            ?.map((p) => p.text || '')
+            .join('')
+            .trim();
+          if (!text) {
+            throw new Error(`[${model}] trả về phản hồi rỗng.`);
+          }
+
+          return res.json({ text, modelUsed: model });
+        } catch (err) {
+          lastRawError = err instanceof Error ? err.message : String(err);
+          if (isTransientGeminiError(undefined, lastRawError)) {
+            sawTransient = true;
+          }
         }
-        if (expectJson) {
-          body.generationConfig = { responseMimeType: 'application/json' };
-        }
-
-        const upstream = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        });
-
-        const payload = (await upstream.json().catch(() => null)) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-          error?: { code?: number; status?: string; message?: string };
-        } | null;
-
-        if (!upstream.ok) {
-          const errCode = payload?.error?.code ?? upstream.status;
-          const errStatus = payload?.error?.status || upstream.statusText || 'API_ERROR';
-          const errMessage = payload?.error?.message || `HTTP ${upstream.status}`;
-          throw new Error(`${errCode} ${errStatus}: ${errMessage}`);
-        }
-
-        const text = payload?.candidates?.[0]?.content?.parts
-          ?.map((p) => p.text || '')
-          .join('')
-          .trim();
-        if (!text) {
-          throw new Error(`Model ${model} trả về phản hồi rỗng.`);
-        }
-
-        return res.json({ text, modelUsed: model });
-      } catch (err) {
-        lastRawError = err instanceof Error ? err.message : String(err);
       }
     }
 
