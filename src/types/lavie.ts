@@ -4,8 +4,8 @@ export type GradeLevel = 6 | 7 | 8 | 9;
 
 export type GeminiModelId =
   | 'gemini-3-flash-preview'
-  | 'gemini-3-pro-preview'
-  | 'gemini-2.5-flash';
+  | 'gemini-3.5-flash-lite'
+  | 'gemini-3-pro-preview';
 
 export interface ModelCardOption {
   id: GeminiModelId;
@@ -95,6 +95,49 @@ export interface ImprovementItem {
   guidance: string;
 }
 
+export interface WritingRubricSubItem {
+  id: string;
+  label: string;
+  requirement: string;
+  maxScore: number;
+  score: number;
+  status: 'achieved' | 'partial' | 'missing';
+  detail: string;
+}
+
+export interface WritingRubricCriterion {
+  code: 'a' | 'b' | 'c' | 'd' | 'e';
+  title: string;
+  requirement: string;
+  maxScore: number;
+  score: number;
+  comment: string;
+  subItems?: WritingRubricSubItem[];
+}
+
+export interface WritingRubricScoringBand {
+  id: 'excellent' | 'good' | 'developing' | 'weak' | 'zero';
+  minScore: number;
+  maxScore: number;
+  rangeLabel: string;
+  levelLabel: string;
+  description: string;
+}
+
+export interface WritingRubricAssessment {
+  scaleMax: 10;
+  genreRubricName: string;
+  criteria: {
+    a_structure: WritingRubricCriterion;
+    b_topicIdentification: WritingRubricCriterion;
+    c_content: WritingRubricCriterion;
+    d_spellingGrammar: WritingRubricCriterion;
+    e_creativity: WritingRubricCriterion;
+  };
+  totalScore: number;
+  scoringBand: WritingRubricScoringBand;
+}
+
 export interface GradingResult {
   generalInfo: {
     topic: string;
@@ -110,6 +153,7 @@ export interface GradingResult {
     emotion: number;
     predictedScore: number;
   };
+  writingRubric?: WritingRubricAssessment;
   layers: {
     technical: {
       summary: string;
