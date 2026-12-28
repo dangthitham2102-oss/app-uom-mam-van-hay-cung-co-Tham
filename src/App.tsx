@@ -12,9 +12,8 @@ import TeacherPinGate from './components/TeacherPinGate';
 import { APP_TITLE, GENRES_BY_GRADE } from './data/lavieData';
 import { type StudentDraft, useLavieStore } from './hooks/useLavieStore';
 import {
-  getStoredApiKey,
+  clearLegacyApiKey,
   getStoredModel,
-  setStoredApiKey,
   setStoredModel,
 } from './services/geminiConfig';
 import type {
@@ -67,9 +66,11 @@ export default function App() {
   const [activeView, setActiveView] = useState<LavieView>('student');
   const [graderDraft, setGraderDraft] = useState<StudentDraft>(draft);
 
-  // Optional AI Model & Backup API Key Settings (never blocks user entry!)
-  const [apiKey, setApiKey] = useState<string>(() => getStoredApiKey());
-  const [selectedModel, setSelectedModel] = useState<GeminiModelId>(() => getStoredModel());
+  // AI Model preference (API connection is managed seamlessly on server)
+  const [selectedModel, setSelectedModel] = useState<GeminiModelId>(() => {
+    clearLegacyApiKey();
+    return getStoredModel();
+  });
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
 
   // Tutor Drawer State
@@ -77,10 +78,8 @@ export default function App() {
   const [tutorRole, setTutorRole] = useState<UserRole>('student');
   const [prefilledPrompt, setPrefilledPrompt] = useState<string | null>(null);
 
-  const handleSaveApiSettings = (nextKey: string, nextModel: GeminiModelId) => {
-    setStoredApiKey(nextKey);
+  const handleSaveApiSettings = (nextModel: GeminiModelId) => {
     setStoredModel(nextModel);
-    setApiKey(nextKey);
     setSelectedModel(nextModel);
   };
 
@@ -169,13 +168,13 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Optional AI Model Settings + Tutor CTA (no mandatory API key barrier) */}
+          {/* Zone 3: AI Model Settings + Tutor CTA */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
-              title="Tùy chọn chọn Model AI (không bắt buộc nhập API Key)"
+              title="Chọn Model AI ưu tiên"
             >
               <Settings className="w-3.5 h-3.5 text-slate-500 shrink-0" />
               <span className="hidden sm:inline">Cài đặt AI</span>
@@ -329,10 +328,9 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Optional AI Model & Backup Key Modal */}
+      {/* AI Model Selector Modal */}
       <ApiKeySettingsModal
         open={settingsOpen}
-        apiKey={apiKey}
         selectedModel={selectedModel}
         onSave={handleSaveApiSettings}
         onClose={() => setSettingsOpen(false)}
